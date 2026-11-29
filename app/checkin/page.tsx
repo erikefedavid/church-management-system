@@ -191,8 +191,24 @@ export default function MemberCheckInPortal() {
             ((hasTodayCompletedSlip && completedSlipServiceId === res.activeService.id) ||
               (existingLock && existingLock.serviceId === res.activeService.id));
 
-          if (alreadyCheckedInThisService) {
-            router.replace('/welcome');
+          if (alreadyCheckedInThisService && res.activeService) {
+            const nameParam =
+              existingLock?.checkedInName ||
+              (() => {
+                try {
+                  const raw = localStorage.getItem('rccg_completed_checkin');
+                  return raw ? JSON.parse(raw)?.name : '';
+                } catch {
+                  return '';
+                }
+              })() ||
+              '';
+            const qs = new URLSearchParams({
+              ...(nameParam ? { name: nameParam } : {}),
+              service: res.activeService.name,
+              serviceId: res.activeService.id,
+            }).toString();
+            router.replace(`/welcome?${qs}`);
             return;
           }
 
@@ -436,7 +452,12 @@ export default function MemberCheckInPortal() {
         }
 
         // Automatically take member to their Sanctuary Attendance Card (/welcome)
-        router.replace('/welcome');
+        const qs = new URLSearchParams({
+          name: resolvedName,
+          service: resolvedServiceName,
+          serviceId: resolvedServiceId,
+        }).toString();
+        router.replace(`/welcome?${qs}`);
       } catch (err: any) {
         console.error('Error in executeCheckIn:', err);
         showToast('error', err?.message || 'Check-in failed. Please try again.');
@@ -563,7 +584,12 @@ export default function MemberCheckInPortal() {
         }
 
         // Automatically put first-timer on the Sanctuary Attendance Card (/welcome)
-        router.replace('/welcome');
+        const qs = new URLSearchParams({
+          name: fullName,
+          service: resolvedServiceName,
+          serviceId: resolvedServiceId,
+        }).toString();
+        router.replace(`/welcome?${qs}`);
       } catch (err: any) {
         console.error('Error submitting first timer:', err);
         showToast('error', err?.message || 'Registration failed.');

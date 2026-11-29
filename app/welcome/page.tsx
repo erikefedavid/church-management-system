@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { getActiveServiceAction } from '../actions/attendance';
 import { getNigerianDateString } from '@/lib/service-resolver';
+import { getDeviceAttendanceLock } from '@/lib/device-lock';
 
 interface AttendanceSlip {
   personId: string;
@@ -99,19 +100,48 @@ export default function AttendanceProofPage() {
     let currentSlip: AttendanceSlip | null = null;
     if (typeof window !== 'undefined') {
       try {
-        if (localStorage.getItem('rccg_storage_version') !== 'v2_clean') {
-          localStorage.removeItem('rccg_saved_member');
-          localStorage.removeItem('rccg_completed_checkin');
-          localStorage.removeItem('rccg_device_lock');
-          localStorage.setItem('rccg_storage_version', 'v2_clean');
-        } else {
-          const stored = localStorage.getItem('rccg_completed_checkin');
-          if (stored) {
-            currentSlip = JSON.parse(stored);
-            queueMicrotask(() => {
-              setSlip(currentSlip);
-            });
+        const stored = localStorage.getItem('rccg_completed_checkin');
+        if (stored) {
+          currentSlip = JSON.parse(stored);
+        }
+
+        // Fallback to device lock or saved member or URL query params so name always shows
+        if (!currentSlip || !currentSlip.name) {
+          const lock = getDeviceAttendanceLock();
+          const rawSaved = localStorage.getItem('rccg_saved_member');
+          const saved = rawSaved ? JSON.parse(rawSaved) : null;
+          const params = new URLSearchParams(window.location.search);
+          const queryName = params.get('name');
+          const queryService = params.get('service');
+          const queryServiceId = params.get('serviceId');
+
+          const fallbackName =
+            currentSlip?.name ||
+            lock?.checkedInName ||
+            (saved ? `${saved.firstName || ''} ${saved.lastName || ''}`.trim() : '') ||
+            queryName ||
+            '';
+
+          if (fallbackName) {
+            currentSlip = {
+              personId: currentSlip?.personId || lock?.checkedInPersonId || saved?.id || '',
+              name: fallbackName,
+              serviceId: currentSlip?.serviceId || lock?.serviceId || queryServiceId || '',
+              serviceName:
+                currentSlip?.serviceName ||
+                lock?.serviceName ||
+                queryService ||
+                'Sunday Celebration Service',
+              date: currentSlip?.date || lock?.serviceDate || getNigerianDateString(),
+              time: currentSlip?.time || 'Confirmed',
+            };
           }
+        }
+
+        if (currentSlip) {
+          queueMicrotask(() => {
+            setSlip(currentSlip);
+          });
         }
       } catch (e) {
         console.warn('Could not read from localStorage', e);
