@@ -83,19 +83,9 @@ export default function CheckInConfirmation({ receipt, onReset }: CheckInConfirm
           href="/welcome"
           className="w-full min-h-[50px] rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm shadow-md shadow-blue-700/20 flex items-center justify-center gap-2 transition-[background-color,transform] cursor-pointer"
         >
-          <span>Proceed to Sunday Worship Hub</span>
+          <span>Proceed to Sanctuary Attendance Card</span>
           <ArrowRight className="w-4 h-4 text-white/90" />
         </Link>
-
-        <motion.button
-          type="button"
-          onClick={onReset}
-          className="w-full min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-          {...tactileTapProps}
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Check In Another Member</span>
-        </motion.button>
       </div>
     </motion.div>
   );

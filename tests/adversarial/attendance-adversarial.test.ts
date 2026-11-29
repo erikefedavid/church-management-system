@@ -794,7 +794,7 @@ describe('Milestone 2 Adversarial Stress Suite: Attendance, Geofencing & Anti-Pr
       const res = await registerFirstTimerAction({
         firstName: 'Ayomide',
         lastName: 'Babalola',
-        phone: '+234 803 123 4567', // Raw input with country code and spaces
+        phone: '0803-123-4567', // Raw 11-digit input with dashes
         category: PersonCategory.YOUTH,
         serviceScheduleId: 'svc-1',
         userLatitude: CHURCH_LAT,
@@ -806,7 +806,7 @@ describe('Milestone 2 Adversarial Stress Suite: Attendance, Geofencing & Anti-Pr
       expect(mockPrisma.person.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            phone: '2348031234567',
+            phone: '08031234567',
             phoneLast4: '4567',
             status: PersonStatus.FIRST_TIMER,
           }),
@@ -825,7 +825,7 @@ describe('Milestone 2 Adversarial Stress Suite: Attendance, Geofencing & Anti-Pr
       });
 
       expect(res.success).toBe(false);
-      expect(res.error).toContain('at least 10 digits');
+      expect(res.error).toContain('11-digit');
     });
   });
 });

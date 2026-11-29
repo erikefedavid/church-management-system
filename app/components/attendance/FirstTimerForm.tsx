@@ -19,6 +19,7 @@ interface FirstTimerFormProps {
 }
 
 export default function FirstTimerForm({
+  initialPhoneDigits,
   isSubmitting,
   onSubmit,
   onBack,
@@ -38,8 +39,14 @@ export default function FirstTimerForm({
     }
 
     const cleanPhone = phone.replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
-      setError('Please enter a valid phone number (at least 10 digits).');
+    if (cleanPhone.length !== 11) {
+      setError('Please enter a valid 11-digit Nigerian phone number.');
+      return;
+    }
+
+    const expectedLast4 = (initialPhoneDigits || '').replace(/\D/g, '');
+    if (expectedLast4.length === 4 && cleanPhone.slice(-4) !== expectedLast4) {
+      setError(`Your phone number must end with ${expectedLast4} (the 4 digits you entered).`);
       return;
     }
 
@@ -110,16 +117,23 @@ export default function FirstTimerForm({
 
         <div>
           <label className="block text-xs font-bold text-slate-900 mb-1">
-            Phone Number *
+            Phone Number * (11 digits)
           </label>
           <input
             type="tel"
+            inputMode="numeric"
+            maxLength={11}
             required
             value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="e.g. 08012345678"
+            onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 11))}
+            placeholder={`e.g. 0801234${initialPhoneDigits?.length === 4 ? initialPhoneDigits : '5678'}`}
             className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-slate-950 text-xs font-mono font-medium focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-600"
           />
+          {initialPhoneDigits?.length === 4 && (
+            <p className="text-[11px] text-slate-600 mt-1 font-medium">
+              Must be 11 digits ending in <span className="font-mono font-bold text-slate-900">{initialPhoneDigits}</span>
+            </p>
+          )}
         </div>
 
         {/* Youth-only Congregation Badge */}

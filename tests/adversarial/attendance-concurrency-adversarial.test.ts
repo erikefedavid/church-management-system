@@ -923,7 +923,7 @@ describe('Adversarial Attendance Stress & Concurrency Testing (Milestone 2)', ()
         phone: '12345',
       });
       expect(shortPhone.success).toBe(false);
-      expect(shortPhone.error).toContain('at least 10 digits');
+      expect(shortPhone.error).toContain('11-digit');
 
       // Outside geofence radius (rejected before any DB read/write)
       const outsideRes = await registerFirstTimerAction({

@@ -9,10 +9,10 @@ import { DeviceAttendanceLock } from '@/lib/device-lock';
 
 interface AntiProxyLockCardProps {
   lock: DeviceAttendanceLock;
-  onFamilyUnlock: () => void;
+  onFamilyUnlock?: () => void;
 }
 
-export default function AntiProxyLockCard({ lock, onFamilyUnlock }: AntiProxyLockCardProps) {
+export default function AntiProxyLockCard({ lock }: AntiProxyLockCardProps) {
   return (
     <motion.div
       variants={surfaceEntranceVariants}
@@ -64,17 +64,6 @@ export default function AntiProxyLockCard({ lock, onFamilyUnlock }: AntiProxyLoc
           <span>View My Verified Attendance Pass</span>
           <ArrowRight className="w-4 h-4 text-white/90" />
         </Link>
-
-        {/* Family checkin override with confirmation */}
-        <motion.button
-          type="button"
-          onClick={onFamilyUnlock}
-          className="w-full min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-          {...tactileTapProps}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Check in a family member without a phone</span>
-        </motion.button>
       </div>
     </motion.div>
   );

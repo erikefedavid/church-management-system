@@ -487,6 +487,7 @@ export async function registerFirstTimerAction({
   firstName,
   lastName,
   phone,
+  expectedLast4,
   category = PersonCategory.YOUTH,
   serviceScheduleId,
   subClass,
@@ -496,6 +497,7 @@ export async function registerFirstTimerAction({
   firstName: string;
   lastName: string;
   phone: string;
+  expectedLast4?: string;
   category?: PersonCategory;
   serviceScheduleId?: string;
   subClass?: string;
@@ -519,15 +521,19 @@ export async function registerFirstTimerAction({
       return { success: false, error: 'Please enter your first name.' };
     }
 
-    // Clean phone number: extract numeric digits only
+    // Clean phone number: extract numeric digits only (strictly 11 digits)
     const cleanPhone = (phone || '').trim().replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
-      return { success: false, error: 'Please enter a valid Nigerian phone number (at least 10 digits).' };
-    }
-    if (cleanPhone.length > 15) {
-      return { success: false, error: 'Phone number is too long (maximum 15 digits).' };
+    if (cleanPhone.length !== 11) {
+      return { success: false, error: 'Please enter a valid 11-digit Nigerian phone number.' };
     }
     const phoneLast4 = cleanPhone.slice(-4);
+    const cleanExpectedLast4 = (expectedLast4 || '').replace(/\D/g, '');
+    if (cleanExpectedLast4.length === 4 && phoneLast4 !== cleanExpectedLast4) {
+      return {
+        success: false,
+        error: `Phone number must end with ${cleanExpectedLast4} (the 4 digits you entered).`,
+      };
+    }
 
     // Enforce sanctuary geofence BEFORE creating any DB record (prevents remote bot DB flooding)
     if (userLatitude === undefined || userLongitude === undefined) {

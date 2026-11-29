@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Check,
   ArrowRight,
+  ArrowLeft,
   Radio,
 } from 'lucide-react';
 import { getActiveServiceAction } from '../actions/attendance';
@@ -87,34 +88,77 @@ export default function AttendanceProofPage() {
   const [slip, setSlip] = useState<AttendanceSlip | null>(null);
   const [showWeeklyServices, setShowWeeklyServices] = useState<boolean>(false);
   const [nextLiveService, setNextLiveService] = useState<any>(null);
+  const [endingSoonBanner, setEndingSoonBanner] = useState<{
+    currentEndTime: string;
+    nextServiceName: string;
+    nextStartTime: string;
+  } | null>(null);
 
-  // Read stored check-in and listen for next service transitions
+  // Read stored check-in and listen for ending-soon & next-service transitions
   useEffect(() => {
     let currentSlip: AttendanceSlip | null = null;
     if (typeof window !== 'undefined') {
       try {
-        const stored = localStorage.getItem('rccg_completed_checkin');
-        if (stored) {
-          currentSlip = JSON.parse(stored);
-          queueMicrotask(() => {
-            setSlip(currentSlip);
-          });
+        if (localStorage.getItem('rccg_storage_version') !== 'v2_clean') {
+          localStorage.removeItem('rccg_saved_member');
+          localStorage.removeItem('rccg_completed_checkin');
+          localStorage.removeItem('rccg_device_lock');
+          localStorage.setItem('rccg_storage_version', 'v2_clean');
+        } else {
+          const stored = localStorage.getItem('rccg_completed_checkin');
+          if (stored) {
+            currentSlip = JSON.parse(stored);
+            queueMicrotask(() => {
+              setSlip(currentSlip);
+            });
+          }
         }
       } catch (e) {
         console.warn('Could not read from localStorage', e);
       }
     }
 
-    // Function to check if a new service has started
+    function toMinutes(hhmm: string): number {
+      const [h, m] = (hhmm || '').split(':').map(Number);
+      if (Number.isNaN(h) || Number.isNaN(m)) return -1;
+      return h * 60 + m;
+    }
+
+    // Function to check if current service is ending soon or a new service has started
     async function checkForNewService() {
       try {
         const res = await getActiveServiceAction();
-        if (res.success && res.activeService) {
+        if (!res.success) return;
+
+        if (res.activeService) {
           // If a new service is live that is DIFFERENT from the slip's service
           if (currentSlip && res.activeService.id !== currentSlip.serviceId) {
             setNextLiveService(res.activeService);
+            setEndingSoonBanner(null);
+            return;
+          }
+
+          setNextLiveService(null);
+
+          // Check if the current registered service is about to end (within 20 mins)
+          const nowMins = toMinutes(res.currentTimeString || '');
+          const endMins = toMinutes(res.activeService.endTime || '');
+          const minsRemaining = endMins - nowMins;
+
+          if (
+            nowMins >= 0 &&
+            endMins >= 0 &&
+            minsRemaining <= 20 &&
+            minsRemaining >= 0 &&
+            res.nextUpcomingService
+          ) {
+            setEndingSoonBanner({
+              currentEndTime: res.activeService.endTime,
+              nextServiceName: res.nextUpcomingService.name,
+              nextStartTime: res.nextUpcomingService.startTime,
+            });
           } else {
-            setNextLiveService(null);
+            setEndingSoonBanner(null);
           }
         }
       } catch (err) {
@@ -124,8 +168,8 @@ export default function AttendanceProofPage() {
 
     checkForNewService();
 
-    // Check every 45 seconds so it detects when the clock enters the next service
-    const interval = setInterval(checkForNewService, 45000);
+    // Check every 20 seconds so it detects when the service is about to end or next service begins
+    const interval = setInterval(checkForNewService, 20000);
     return () => clearInterval(interval);
   }, []);
 
@@ -154,9 +198,18 @@ export default function AttendanceProofPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-full text-[11px] font-bold text-emerald-700">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>Recorded</span>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Home</span>
+            </Link>
+            <div className="flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-full text-[11px] font-bold text-emerald-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>Recorded</span>
+            </div>
           </div>
         </div>
       </header>
@@ -176,12 +229,28 @@ export default function AttendanceProofPage() {
               {nextLiveService.name} is currently in session.
             </p>
             <Link
-              href="/"
+              href="/checkin"
               className="w-full py-2.5 bg-white hover:bg-slate-100 text-emerald-900 font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <span>Mark Attendance for {nextLiveService.name}</span>
+              <span>Register for {nextLiveService.name}</span>
               <ArrowRight className="w-3.5 h-3.5 text-emerald-700" />
             </Link>
+          </div>
+        )}
+
+        {/* ENDING SOON UPCOMING SERVICE NOTICE */}
+        {!nextLiveService && endingSoonBanner && (
+          <div className="bg-blue-50 border border-blue-200 text-blue-950 rounded-2xl p-4 shadow-2xs space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-blue-700" />
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-700">
+                Service Ending Soon ({endingSoonBanner.currentEndTime})
+              </span>
+            </div>
+            <p className="text-xs font-semibold text-slate-800 leading-relaxed">
+              Next up: <strong>{endingSoonBanner.nextServiceName}</strong> at{' '}
+              <span className="font-mono font-bold">{endingSoonBanner.nextStartTime}</span>. You&apos;ll be able to register here as soon as it starts.
+            </p>
           </div>
         )}
 

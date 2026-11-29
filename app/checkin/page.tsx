@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { MapPin, Clock, RefreshCw } from 'lucide-react';
 import { MOMENTUM_EASE, surfaceEntranceVariants, tactileTapProps } from '@/lib/motion';
@@ -41,6 +42,7 @@ import { PersonCategory } from '@prisma/client';
 type FlowStep = 'INPUT' | 'COLLISION_CHOICE' | 'FIRST_TIMER_FORM' | 'SUCCESS';
 
 export default function MemberCheckInPortal() {
+  const router = useRouter();
   // Core Service & Telemetry state
   const [church, setChurch] = useState<any>(null);
   const [activeService, setActiveService] = useState<any>(null);
@@ -135,8 +137,40 @@ export default function MemberCheckInPortal() {
     []
   );
 
-  // 1. Initial Load: Service schedule & device lock detection
+  // 1. Initial Load: Service schedule, clean storage check & instant pass redirect
   useEffect(() => {
+    let hasTodayCompletedSlip = false;
+    let completedSlipServiceId: string | null = null;
+
+    if (typeof window !== 'undefined') {
+      try {
+        if (localStorage.getItem('rccg_storage_version') !== 'v2_clean') {
+          localStorage.removeItem('rccg_saved_member');
+          localStorage.removeItem('rccg_completed_checkin');
+          clearDeviceAttendanceLock();
+          localStorage.setItem('rccg_storage_version', 'v2_clean');
+        } else {
+          const rawSlip = localStorage.getItem('rccg_completed_checkin');
+          if (rawSlip) {
+            const parsed = JSON.parse(rawSlip);
+            if (parsed?.date === getNigerianDateString() && parsed?.serviceId) {
+              hasTodayCompletedSlip = true;
+              completedSlipServiceId = parsed.serviceId;
+            }
+          }
+          const storedMember = localStorage.getItem('rccg_saved_member');
+          if (storedMember) {
+            const parsedMember = JSON.parse(storedMember);
+            queueMicrotask(() => {
+              setSavedMember(parsedMember);
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('Unable to read localStorage state', e);
+      }
+    }
+
     async function loadService() {
       try {
         const res: ActiveServiceResponse = await getActiveServiceAction();
@@ -149,17 +183,31 @@ export default function MemberCheckInPortal() {
           setSundayLabel(res.sundayLabel || null);
           setIsLiveNow(res.isLiveNow || false);
 
-          // Re-evaluate if GPS already finished before DB returned
-          if (userLocationRef.current) {
-            evaluateGeofence(userLocationRef.current, res.church);
+          // If user already checked in for THIS active service today, show their attendance card
+          // immediately WITHOUT verifying location again!
+          const existingLock = getDeviceAttendanceLock();
+          const alreadyCheckedInThisService =
+            res.activeService &&
+            ((hasTodayCompletedSlip && completedSlipServiceId === res.activeService.id) ||
+              (existingLock && existingLock.serviceId === res.activeService.id));
+
+          if (alreadyCheckedInThisService) {
+            router.replace('/welcome');
+            return;
           }
 
-          // Check device attendance lock
-          const existingLock = getDeviceAttendanceLock();
           if (existingLock && res.activeService && existingLock.serviceId === res.activeService.id) {
             setDeviceLock(existingLock);
           } else {
             setDeviceLock(null);
+          }
+
+          // Re-evaluate if GPS already finished before DB returned
+          if (userLocationRef.current) {
+            evaluateGeofence(userLocationRef.current, res.church);
+          } else if (hasTodayCompletedSlip) {
+            // New service started after earlier slip -> now verify location
+            void requestLocation();
           }
         }
       } catch (err) {
@@ -171,18 +219,14 @@ export default function MemberCheckInPortal() {
 
     loadService();
 
-    // Check localStorage for 1-Tap remembered member
-    try {
-      const stored = localStorage.getItem('rccg_saved_member');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        queueMicrotask(() => {
-          setSavedMember(parsed);
-        });
-      }
-    } catch (e) {
-      console.warn('Unable to read saved member profile', e);
+    // Only start parallel GPS immediately if we don't already have today's attendance slip
+    if (!hasTodayCompletedSlip) {
+      const timer = setTimeout(() => {
+        void requestLocation();
+      }, 0);
+      return () => clearTimeout(timer);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 2. Geolocation Request & Sanctuary Verification (runs in parallel with DB load)
@@ -272,14 +316,7 @@ export default function MemberCheckInPortal() {
     });
   }, [church, evaluateGeofence]);
 
-  // Trigger location immediately on mount in parallel with loadService()
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void requestLocation();
-    }, 0);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Location is triggered inside Initial Load when no active pass exists for today's service
 
   // 3. Complete check-in logic
   const executeCheckIn = useCallback(
@@ -346,6 +383,7 @@ export default function MemberCheckInPortal() {
                 serviceId: resolvedServiceId,
                 serviceName: resolvedServiceName,
               });
+              router.replace('/welcome');
             }
           } else {
             showToast('error', res.error || 'Unable to record attendance.', 'Check-In Rejected');
@@ -397,15 +435,8 @@ export default function MemberCheckInPortal() {
           setDeviceLock(lockPayload);
         }
 
-        // Transition to Celebration Confirmation View
-        setReceipt({
-          personName: resolvedName,
-          serviceName: resolvedServiceName,
-          isEarlyBird: res.isEarlyBird,
-          message: res.message || 'Attendance successfully confirmed.',
-          distanceMeters,
-        });
-        setStep('SUCCESS');
+        // Automatically take member to their Sanctuary Attendance Card (/welcome)
+        router.replace('/welcome');
       } catch (err: any) {
         console.error('Error in executeCheckIn:', err);
         showToast('error', err?.message || 'Check-in failed. Please try again.');
@@ -474,6 +505,7 @@ export default function MemberCheckInPortal() {
           firstName: formData.firstName,
           lastName: formData.lastName,
           phone: formData.phone,
+          expectedLast4: digits,
           category: formData.category,
           serviceScheduleId: activeService?.id,
           userLatitude: loc?.latitude,
@@ -530,14 +562,8 @@ export default function MemberCheckInPortal() {
           setDeviceLock(lockPayload);
         }
 
-        setReceipt({
-          personName: fullName,
-          serviceName: resolvedServiceName,
-          isEarlyBird: res.isEarlyBird,
-          message: res.message || 'Welcome to RCCG Jesus Covenant Zone!',
-          distanceMeters,
-        });
-        setStep('SUCCESS');
+        // Automatically put first-timer on the Sanctuary Attendance Card (/welcome)
+        router.replace('/welcome');
       } catch (err: any) {
         console.error('Error submitting first timer:', err);
         showToast('error', err?.message || 'Registration failed.');
@@ -755,7 +781,7 @@ export default function MemberCheckInPortal() {
             ) : null}
 
             {/* If user switched from Remembered Profile, give 1-tap option to return */}
-            {savedMember && showManualMode && (
+            {savedMember && !deviceLock && showManualMode && (
               <div className="text-center pt-2">
                 <button
                   type="button"

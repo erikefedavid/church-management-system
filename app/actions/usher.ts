@@ -368,11 +368,8 @@ export async function usherUpdatePhoneAction({
     }
 
     const cleanPhone = (newPhone || '').trim().replace(/\D/g, '');
-    if (cleanPhone.length < 7) {
-      return { success: false, error: 'Invalid phone number.' };
-    }
-    if (cleanPhone.length > 11) {
-      return { success: false, error: 'Phone number cannot be more than 11 digits.' };
+    if (cleanPhone.length !== 11) {
+      return { success: false, error: 'Phone number must be exactly 11 digits.' };
     }
 
     const phoneLast4 = cleanPhone.slice(-4);
@@ -486,11 +483,8 @@ export async function usherRegisterPersonAction({
     let phoneLast4 = 'NONE';
 
     if (cleanPhone.length > 0) {
-      if (cleanPhone.length < 7) {
-        return { success: false, error: 'Please enter a valid phone number (or leave empty if no phone).' };
-      }
-      if (cleanPhone.length > 11) {
-        return { success: false, error: 'Phone number cannot be more than 11 digits.' };
+      if (cleanPhone.length !== 11) {
+        return { success: false, error: 'Phone number must be exactly 11 digits (or leave empty if no phone).' };
       }
       phoneLast4 = cleanPhone.slice(-4);
     } else {
