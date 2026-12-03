@@ -1,12 +1,13 @@
 'use server';
 
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { isWithinChurchGeofence } from '@/lib/geo';
 import { sanitizeText } from '@/lib/utils';
 import {
   getActiveChurchService,
   getNigerianDateMidnight,
+  getNigerianDateString,
   getNigerianTimeInfo,
   isFirstSundayOfMonth,
 } from '@/lib/service-resolver';
@@ -366,8 +367,37 @@ export async function registerAttendance({
       }
     }
 
-    // 4. WAT Africa/Lagos Duplicate Prevention
+    // 4. WAT Africa/Lagos Duplicate & Single-Device Cookie Prevention
     const todayWAT = getNigerianDateMidnight();
+    const todayWATString = getNigerianDateString();
+
+    try {
+      const cookieStore = await cookies();
+      const rawDeviceCookie = cookieStore.get('rccg_device_pass')?.value;
+      if (rawDeviceCookie) {
+        const parsedCookie = JSON.parse(rawDeviceCookie) as {
+          personId?: string;
+          serviceId?: string;
+          date?: string;
+        };
+        if (
+          parsedCookie.date === todayWATString &&
+          parsedCookie.serviceId === actualScheduleId &&
+          parsedCookie.personId &&
+          parsedCookie.personId !== personId
+        ) {
+          return {
+            success: false,
+            alreadyCheckedIn: true,
+            error: 'This device has already marked attendance for this service today.',
+            serviceId: actualSchedule.id,
+            serviceName: actualSchedule.name,
+          };
+        }
+      }
+    } catch {
+      // Ignore outside Next.js request context (e.g. unit tests)
+    }
 
     const existing = await prisma.attendanceRecord.findFirst({
       where: {
@@ -410,6 +440,27 @@ export async function registerAttendance({
         serviceSchedule: true,
       },
     });
+
+    try {
+      const cookieStore = await cookies();
+      cookieStore.set(
+        'rccg_device_pass',
+        JSON.stringify({
+          personId: record.person.id,
+          serviceId: actualSchedule.id,
+          date: todayWATString,
+        }),
+        {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: process.env.NODE_ENV === 'production',
+          path: '/',
+          maxAge: 60 * 60 * 12,
+        }
+      );
+    } catch {
+      // Ignore outside Next.js request context (e.g. unit tests)
+    }
 
     return {
       success: true,

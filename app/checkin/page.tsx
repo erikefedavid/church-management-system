@@ -94,26 +94,28 @@ export default function MemberCheckInPortal() {
   }, []);
 
   const persistCompletedCheckIn = useCallback(
-    (params: { personId: string; name: string; serviceId: string; serviceName: string }) => {
+    (params: { personId: string; name: string; serviceId: string; serviceName: string }): string => {
+      const now = new Date();
+      const time = now.toLocaleTimeString('en-NG', {
+        timeZone: 'Africa/Lagos',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
       try {
-        const now = new Date();
         const payload = {
           personId: params.personId,
           name: params.name,
           serviceId: params.serviceId,
           serviceName: params.serviceName,
           date: getNigerianDateString(now),
-          time: now.toLocaleTimeString('en-NG', {
-            timeZone: 'Africa/Lagos',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true,
-          }),
+          time,
         };
         localStorage.setItem('rccg_completed_checkin', JSON.stringify(payload));
       } catch (e) {
         console.warn('Unable to persist completed check-in slip', e);
       }
+      return time;
     },
     []
   );
@@ -428,7 +430,7 @@ export default function MemberCheckInPortal() {
         }
 
         // Write completed check-in slip for /welcome
-        persistCompletedCheckIn({
+        const loggedTime = persistCompletedCheckIn({
           personId: res.personId || personId,
           name: resolvedName,
           serviceId: resolvedServiceId,
@@ -456,6 +458,7 @@ export default function MemberCheckInPortal() {
           name: resolvedName,
           service: resolvedServiceName,
           serviceId: resolvedServiceId,
+          time: loggedTime,
         }).toString();
         router.replace(`/welcome?${qs}`);
       } catch (err: any) {
@@ -560,7 +563,7 @@ export default function MemberCheckInPortal() {
         }
 
         // Write completed check-in slip for /welcome
-        persistCompletedCheckIn({
+        const loggedTime = persistCompletedCheckIn({
           personId: res.personId,
           name: fullName,
           serviceId: resolvedServiceId,
@@ -588,6 +591,7 @@ export default function MemberCheckInPortal() {
           name: fullName,
           service: resolvedServiceName,
           serviceId: resolvedServiceId,
+          time: loggedTime,
         }).toString();
         router.replace(`/welcome?${qs}`);
       } catch (err: any) {

@@ -114,6 +114,7 @@ export default function AttendanceProofPage() {
           const queryName = params.get('name');
           const queryService = params.get('service');
           const queryServiceId = params.get('serviceId');
+          const queryTime = params.get('time');
 
           const fallbackName =
             currentSlip?.name ||
@@ -133,7 +134,7 @@ export default function AttendanceProofPage() {
                 queryService ||
                 'Sunday Celebration Service',
               date: currentSlip?.date || lock?.serviceDate || getNigerianDateString(),
-              time: currentSlip?.time || 'Confirmed',
+              time: currentSlip?.time || queryTime || 'Confirmed',
             };
           }
         }

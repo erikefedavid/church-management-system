@@ -90,8 +90,6 @@ export default function StaffLoginPage() {
       password: password.trim(),
     });
 
-    setLoading(false);
-
     if (res.success && res.redirectTo) {
       const params = new URLSearchParams(window.location.search);
       const requestedRedirect = params.get('redirect');
@@ -104,6 +102,7 @@ export default function StaffLoginPage() {
       router.push(isRoleAllowed ? requestedRedirect : res.redirectTo);
       router.refresh();
     } else {
+      setLoading(false);
       setError(res.error || 'Authentication failed. Check your password.');
     }
   }
