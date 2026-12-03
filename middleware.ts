@@ -8,7 +8,7 @@ const VALID_ROLES: readonly StaffRole[] = ['USHER', 'FOLLOWUP', 'MEDIA', 'ADMIN'
 const ROLE_HOME: Record<StaffRole, string> = {
   USHER: '/usher',
   FOLLOWUP: '/followup',
-  MEDIA: '/birthdays',
+  MEDIA: '/followup?tab=birthdays',
   ADMIN: '/admin',
 };
 
@@ -46,8 +46,8 @@ async function verifyRoleToken(token: string | undefined): Promise<StaffRole | n
 
 function getAllowedRolesForPath(pathname: string): StaffRole[] | null {
   if (pathname.startsWith('/usher')) return ['USHER', 'ADMIN'];
-  if (pathname.startsWith('/followup')) return ['FOLLOWUP', 'ADMIN'];
-  if (pathname.startsWith('/birthdays')) return ['MEDIA', 'ADMIN'];
+  if (pathname.startsWith('/followup')) return ['FOLLOWUP', 'MEDIA', 'ADMIN'];
+  if (pathname.startsWith('/birthdays')) return ['FOLLOWUP', 'MEDIA', 'ADMIN'];
   if (pathname.startsWith('/admin')) return ['ADMIN'];
   return null;
 }
@@ -56,8 +56,8 @@ function getAllowedRolesForPath(pathname: string): StaffRole[] | null {
  * Strict Route Isolation Middleware
  *
  * - USHER -> /usher ONLY
- * - FOLLOWUP -> /followup ONLY
- * - MEDIA -> /birthdays ONLY
+ * - FOLLOWUP -> /followup (and /birthdays redirect)
+ * - MEDIA -> /followup?tab=birthdays (cached sessions)
  * - ADMIN -> /admin (and can access staff routes if needed)
  */
 export async function middleware(request: NextRequest) {

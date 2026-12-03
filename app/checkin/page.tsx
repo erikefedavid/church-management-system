@@ -37,7 +37,7 @@ import CheckInConfirmation, {
 } from '../components/attendance/CheckInConfirmation';
 import AntiProxyLockCard from '../components/attendance/AntiProxyLockCard';
 import GeofenceGatewayAlert from '../components/attendance/GeofenceGatewayAlert';
-import { PersonCategory } from '@prisma/client';
+import { PersonCategory, Fellowship } from '@prisma/client';
 
 type FlowStep = 'INPUT' | 'COLLISION_CHOICE' | 'FIRST_TIMER_FORM' | 'SUCCESS';
 
@@ -237,13 +237,22 @@ export default function MemberCheckInPortal() {
 
     loadService();
 
+    // Poll every 20s so portal closes 15 mins after service ends and auto-switches to next service
+    const servicePoll = window.setInterval(() => {
+      void loadService();
+    }, 20000);
+
     // Only start parallel GPS immediately if we don't already have today's attendance slip
     if (!hasTodayCompletedSlip) {
       const timer = setTimeout(() => {
         void requestLocation();
       }, 0);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        window.clearInterval(servicePoll);
+      };
     }
+    return () => window.clearInterval(servicePoll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -515,6 +524,7 @@ export default function MemberCheckInPortal() {
       lastName: string;
       phone: string;
       category: PersonCategory;
+      fellowship: Fellowship;
     }) => {
       setIsActionLoading(true);
 
@@ -531,6 +541,7 @@ export default function MemberCheckInPortal() {
           phone: formData.phone,
           expectedLast4: digits,
           category: formData.category,
+          fellowship: formData.fellowship,
           serviceScheduleId: activeService?.id,
           userLatitude: loc?.latitude,
           userLongitude: loc?.longitude,

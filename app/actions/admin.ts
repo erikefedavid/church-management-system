@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
-import { PersonStatus, PersonCategory, CheckInMethod, DayOfWeek } from '@prisma/client';
+import { PersonStatus, PersonCategory, CheckInMethod, DayOfWeek, Fellowship } from '@prisma/client';
 import * as XLSX from 'xlsx';
 import mammoth from 'mammoth';
 import { requireStaffSession } from './auth';
@@ -42,14 +42,23 @@ export interface FirstTimerEntry {
   serviceName: string;
   timeString: string;
   category: string;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
 }
 
 export type AdminTimeRange = 'TODAY' | 'CUSTOM_DATE' | '1_MONTH' | '3_MONTHS' | '6_MONTHS' | '1_YEAR';
+
+export type AdminFellowshipFilter = 'ALL' | 'YOUTH' | 'MENS' | 'WOMENS' | 'WORKERS';
 
 export interface CategoryBreakdown {
   totalWorkers: number;
   totalYouth: number;
   totalAdults: number;
+  youthFellowshipCount: number;
+  mensFellowshipCount: number;
+  womensFellowshipCount: number;
+  piczCount: number;
   youthSundaySchool: number;
   adultSundaySchool: number;
   totalFirstTimers: number;
@@ -67,6 +76,9 @@ export interface FollowUpOutcomeEntry {
   personName: string;
   phone: string;
   personStatus: string;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
   callerName: string;
   weekNumber: number;
   outcome: string;
@@ -80,10 +92,15 @@ export interface FollowUpTaskSummary {
   personId: string;
   personName: string;
   phone: string;
+  personStatus: string;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
   reason: string;
   status: string;
   assignedTo: string | null;
   escalatedTo: string | null;
+  aiDraftNote: string | null;
   dueDateFormatted: string;
   isOverdue: boolean;
 }
@@ -92,6 +109,7 @@ export interface AdminFollowUpSummary {
   pendingCount: number;
   contactedCount: number;
   escalatedCount: number;
+  uncontactedFirstTimersCount: number;
   totalResultsCount: number;
   recentResults: FollowUpOutcomeEntry[];
   activeTasks: FollowUpTaskSummary[];
@@ -101,6 +119,9 @@ export interface AdminBirthdayItem {
   personId: string;
   fullName: string;
   phone: string;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
   birthDay: number;
   birthMonth: number;
   birthDateFormatted: string;
@@ -151,6 +172,32 @@ export interface AdminScorecardResponse {
   trendHistory?: DayTrendPoint[];
   followUpSummary?: AdminFollowUpSummary;
   upcomingBirthdays?: AdminBirthdaySummary;
+}
+
+function resolvePersonFellowship(person?: {
+  fellowship?: Fellowship | null;
+  category?: PersonCategory | null;
+  subCategory?: string | null;
+} | null): Fellowship {
+  if (person?.fellowship) return person.fellowship;
+  if (person?.category === 'ADULT' || person?.subCategory === 'ADULT' || person?.subCategory === 'ADULT_WORKER') {
+    return Fellowship.MENS;
+  }
+  return Fellowship.YOUTH;
+}
+
+function resolvePersonIsWorker(person?: {
+  isWorker?: boolean | null;
+  category?: PersonCategory | null;
+  subCategory?: string | null;
+} | null): boolean {
+  return Boolean(
+    person?.isWorker ||
+      person?.category === 'WORKER' ||
+      person?.subCategory === 'WORKER' ||
+      person?.subCategory === 'YOUTH_WORKER' ||
+      person?.subCategory === 'ADULT_WORKER'
+  );
 }
 
 /**
@@ -297,35 +344,39 @@ export async function getAdminScorecardAction(
           day: 'numeric',
         }),
         category: ft.category,
+        fellowship: resolvePersonFellowship(ft),
+        isWorker: resolvePersonIsWorker(ft),
+        isPicz: Boolean(ft.isPicz),
       };
     });
 
-    // 6. Category Breakdown for Excel/Auditing (Workers, Youth, Adults, Sunday School, First-Timers)
-    // A worker is a worker whether youth or adult - all united under totalWorkers
-    const totalWorkers = records.filter(
-      (r) =>
-        r.person?.category === 'WORKER' ||
-        r.person?.subCategory === 'WORKER' ||
-        r.person?.subCategory === 'YOUTH_WORKER' ||
-        r.person?.subCategory === 'ADULT_WORKER'
-    ).length;
+    // 6. Category & Full-Congregation Breakdown (deduplicated by unique personId)
+    const uniquePeopleMap = new Map<string, (typeof records)[number]['person']>();
+    for (const r of records) {
+      if (r.person && !uniquePeopleMap.has(r.personId)) {
+        uniquePeopleMap.set(r.personId, r.person);
+      }
+    }
+    const uniquePeople = Array.from(uniquePeopleMap.values());
+
+    const totalWorkers = uniquePeople.filter((p) => resolvePersonIsWorker(p)).length;
+    const youthFellowshipCount = uniquePeople.filter((p) => resolvePersonFellowship(p) === Fellowship.YOUTH).length;
+    const mensFellowshipCount = uniquePeople.filter((p) => resolvePersonFellowship(p) === Fellowship.MENS).length;
+    const womensFellowshipCount = uniquePeople.filter((p) => resolvePersonFellowship(p) === Fellowship.WOMENS).length;
+    const piczCount = uniquePeople.filter((p) => Boolean(p?.isPicz)).length;
 
     // Total youth attendees (excluding workers)
     const totalYouth = records.filter(
       (r) =>
         (r.person?.category === 'YOUTH' || r.person?.subCategory === 'YOUTH') &&
-        r.person?.category !== 'WORKER' &&
-        r.person?.subCategory !== 'WORKER' &&
-        r.person?.subCategory !== 'YOUTH_WORKER'
+        !resolvePersonIsWorker(r.person)
     ).length;
 
     // Total adult attendees (excluding workers)
     const totalAdults = records.filter(
       (r) =>
         (r.person?.category === 'ADULT' || r.person?.subCategory === 'ADULT') &&
-        r.person?.category !== 'WORKER' &&
-        r.person?.subCategory !== 'WORKER' &&
-        r.person?.subCategory !== 'ADULT_WORKER'
+        !resolvePersonIsWorker(r.person)
     ).length;
 
     const youthSundaySchool = records.filter(
@@ -349,6 +400,10 @@ export async function getAdminScorecardAction(
       totalWorkers,
       totalYouth,
       totalAdults,
+      youthFellowshipCount,
+      mensFellowshipCount,
+      womensFellowshipCount,
+      piczCount,
       youthSundaySchool,
       adultSundaySchool,
       totalFirstTimers: timeframeFirstTimers.length,
@@ -481,6 +536,7 @@ export async function getAdminScorecardAction(
       pendingTaskCount,
       contactedTaskCount,
       escalatedTaskCount,
+      uncontactedFirstTimersCount,
       totalResultsCount,
       recentFollowUpResults,
       activeFollowUpTasks,
@@ -495,6 +551,13 @@ export async function getAdminScorecardAction(
       prisma.followUpTask.count({
         where: { person: { churchId: church.id }, status: 'ESCALATED' },
       }),
+      prisma.followUpTask.count({
+        where: {
+          person: { churchId: church.id },
+          reason: 'FIRST_TIMER',
+          status: { in: ['PENDING', 'ESCALATED'] },
+        },
+      }),
       prisma.followUpResult.count({
         where: { person: { churchId: church.id } },
       }),
@@ -508,11 +571,16 @@ export async function getAdminScorecardAction(
               lastName: true,
               phone: true,
               status: true,
+              fellowship: true,
+              isWorker: true,
+              isPicz: true,
+              category: true,
+              subCategory: true,
             },
           },
         },
         orderBy: { createdAt: 'desc' },
-        take: 25,
+        take: 40,
       }),
       prisma.followUpTask.findMany({
         where: {
@@ -526,11 +594,17 @@ export async function getAdminScorecardAction(
               firstName: true,
               lastName: true,
               phone: true,
+              status: true,
+              fellowship: true,
+              isWorker: true,
+              isPicz: true,
+              category: true,
+              subCategory: true,
             },
           },
         },
         orderBy: [{ status: 'desc' }, { dueDate: 'asc' }],
-        take: 25,
+        take: 50,
       }),
       prisma.person.findMany({
         where: {
@@ -546,6 +620,11 @@ export async function getAdminScorecardAction(
           firstName: true,
           lastName: true,
           phone: true,
+          fellowship: true,
+          isWorker: true,
+          isPicz: true,
+          category: true,
+          subCategory: true,
           birthDay: true,
           birthMonth: true,
           dateOfBirth: true,
@@ -557,6 +636,7 @@ export async function getAdminScorecardAction(
       pendingCount: pendingTaskCount,
       contactedCount: contactedTaskCount,
       escalatedCount: escalatedTaskCount,
+      uncontactedFirstTimersCount,
       totalResultsCount,
       recentResults: recentFollowUpResults.map((r) => ({
         id: r.id,
@@ -564,6 +644,9 @@ export async function getAdminScorecardAction(
         personName: `${r.person.firstName} ${r.person.lastName}`.trim(),
         phone: r.person.phone,
         personStatus: r.person.status,
+        fellowship: resolvePersonFellowship(r.person),
+        isWorker: resolvePersonIsWorker(r.person),
+        isPicz: Boolean(r.person.isPicz),
         callerName: r.callerName,
         weekNumber: r.weekNumber,
         outcome: r.outcome,
@@ -582,10 +665,15 @@ export async function getAdminScorecardAction(
         personId: t.personId,
         personName: `${t.person.firstName} ${t.person.lastName}`.trim(),
         phone: t.person.phone,
+        personStatus: t.person.status,
+        fellowship: resolvePersonFellowship(t.person),
+        isWorker: resolvePersonIsWorker(t.person),
+        isPicz: Boolean(t.person.isPicz),
         reason: t.reason,
         status: t.status,
         assignedTo: t.assignedTo,
         escalatedTo: t.escalatedTo,
+        aiDraftNote: t.aiDraftNote ?? null,
         dueDateFormatted: t.dueDate.toLocaleDateString('en-US', {
           timeZone: 'Africa/Lagos',
           month: 'short',
@@ -629,6 +717,9 @@ export async function getAdminScorecardAction(
         personId: p.id,
         fullName: `${p.firstName} ${p.lastName}`.trim(),
         phone: p.phone,
+        fellowship: resolvePersonFellowship(p),
+        isWorker: resolvePersonIsWorker(p),
+        isPicz: Boolean(p.isPicz),
         birthDay: bDay,
         birthMonth: bMonth,
         birthDateFormatted: formatBirthdayDate(bMonth, bDay),
@@ -813,6 +904,11 @@ export interface ParsedMemberRow {
   phone: string;
   normalizedPhone: string;
   phoneLast4: string;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
+  hasExplicitFellowship?: boolean;
+  sources?: string[];
   birthDay?: number | null;
   birthMonth?: number | null;
   dateOfBirthISO?: string | null;
@@ -825,6 +921,8 @@ export interface ParseMembersResponse {
   error?: string;
   fileName?: string;
   members?: ParsedMemberRow[];
+  mergedCount?: number;
+  sheetNames?: string[];
   warnings?: string[];
 }
 
@@ -1071,11 +1169,76 @@ function normalizeHeaderName(val: unknown): string {
     .trim();
 }
 
+interface SheetImportDefaults {
+  fellowship: Fellowship;
+  hasExplicitFellowship: boolean;
+  isWorker: boolean;
+  isPicz: boolean;
+  sourceLabel?: string;
+}
+
+function parseBooleanFlag(val: unknown): boolean | null {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val === 1 ? true : val === 0 ? false : null;
+  const s = String(val ?? '').trim().toLowerCase();
+  if (!s) return null;
+  if (['yes', 'y', 'true', '1', 'worker', 'picz', '✓', 'check', 'x'].includes(s)) return true;
+  if (['no', 'n', 'false', '0', '-', 'none'].includes(s)) return false;
+  return null;
+}
+
+function parseFellowshipValue(val: unknown): Fellowship | null {
+  const s = String(val ?? '').trim().toLowerCase();
+  if (!s) return null;
+  if (s.includes('women') || s.includes('woman') || s.includes('female') || s.includes('sister')) {
+    return Fellowship.WOMENS;
+  }
+  if (/\bmen\b/.test(s) || s.includes('mens') || s.includes("men's") || s.includes('male') || s.includes('brother')) {
+    return Fellowship.MENS;
+  }
+  if (s.includes('youth') || s.includes('teen') || s.includes('young')) {
+    return Fellowship.YOUTH;
+  }
+  return null;
+}
+
+function inferDefaultsFromSheetName(sheetName: string): SheetImportDefaults {
+  const lower = sheetName.trim().toLowerCase();
+  let fellowship: Fellowship = Fellowship.YOUTH;
+  let hasExplicitFellowship = false;
+
+  if (lower.includes('women') || lower.includes('woman')) {
+    fellowship = Fellowship.WOMENS;
+    hasExplicitFellowship = true;
+  } else if (/\bmen\b/.test(lower) || lower.includes('mens') || lower.includes("men's")) {
+    fellowship = Fellowship.MENS;
+    hasExplicitFellowship = true;
+  } else if (lower.includes('youth')) {
+    fellowship = Fellowship.YOUTH;
+    hasExplicitFellowship = true;
+  }
+
+  return {
+    fellowship,
+    hasExplicitFellowship,
+    isWorker: lower.includes('worker'),
+    isPicz: lower.includes('picz'),
+    sourceLabel: sheetName.trim() || undefined,
+  };
+}
+
 function buildParsedRow(
   firstNameRaw: string,
   lastNameRaw: string,
   phoneRaw: string,
-  birthdayRaw: unknown
+  birthdayRaw: unknown,
+  options?: {
+    fellowship?: Fellowship;
+    hasExplicitFellowship?: boolean;
+    isWorker?: boolean;
+    isPicz?: boolean;
+    sourceLabel?: string;
+  }
 ): ParsedMemberRow | null {
   let firstName = firstNameRaw.replace(/\s+/g, ' ').trim();
   let lastName = lastNameRaw.replace(/\s+/g, ' ').trim();
@@ -1113,6 +1276,11 @@ function buildParsedRow(
     phone: phoneInfo.phone,
     normalizedPhone: phoneInfo.normalizedPhone,
     phoneLast4: phoneInfo.phoneLast4,
+    fellowship: options?.fellowship ?? Fellowship.YOUTH,
+    hasExplicitFellowship: options?.hasExplicitFellowship ?? false,
+    isWorker: options?.isWorker ?? false,
+    isPicz: options?.isPicz ?? false,
+    sources: options?.sourceLabel ? [options.sourceLabel] : [],
     birthDay: bday.birthDay,
     birthMonth: bday.birthMonth,
     dateOfBirthISO: bday.dateOfBirthISO,
@@ -1121,7 +1289,7 @@ function buildParsedRow(
   };
 }
 
-function parseTableRows(rows: unknown[][]): ParsedMemberRow[] {
+function parseTableRows(rows: unknown[][], defaults?: SheetImportDefaults): ParsedMemberRow[] {
   const nonEmptyRows = rows.filter(
     (r) => Array.isArray(r) && r.some((cell) => String(cell ?? '').trim() !== '')
   );
@@ -1136,6 +1304,9 @@ function parseTableRows(rows: unknown[][]): ParsedMemberRow[] {
   let colBday = -1;
   let colBirthDay = -1;
   let colBirthMonth = -1;
+  let colFellowship = -1;
+  let colWorker = -1;
+  let colPicz = -1;
 
   for (let i = 0; i < Math.min(5, nonEmptyRows.length); i++) {
     const row = nonEmptyRows[i].map(normalizeHeaderName);
@@ -1146,6 +1317,9 @@ function parseTableRows(rows: unknown[][]): ParsedMemberRow[] {
     const bIdx = row.findIndex((h) => h.includes('birthday') || h === 'dob' || h.includes('date of birth') || h.includes('birth date') || h === 'birthdate' || h === 'bday');
     const bdIdx = row.findIndex((h) => h === 'birth day' || h === 'day');
     const bmIdx = row.findIndex((h) => h === 'birth month' || h === 'month');
+    const felIdx = row.findIndex((h) => h === 'fellowship' || h === 'group' || h === 'department' || h === 'category' || h === 'fellowship group');
+    const wrkIdx = row.findIndex((h) => h === 'worker' || h === 'is worker' || h === 'workers' || h === 'isworker' || h === 'church worker');
+    const piczIdx = row.findIndex((h) => h === 'picz' || h === 'is picz' || h === 'ispicz' || h === 'pastor in charge' || h === 'zonal pastor');
 
     const hasNameCol = fIdx !== -1 || lIdx !== -1 || fullIdx !== -1;
     if (hasNameCol && (pIdx !== -1 || fIdx !== -1 || lIdx !== -1)) {
@@ -1157,6 +1331,9 @@ function parseTableRows(rows: unknown[][]): ParsedMemberRow[] {
       colBday = bIdx;
       colBirthDay = bdIdx;
       colBirthMonth = bmIdx;
+      colFellowship = felIdx;
+      colWorker = wrkIdx;
+      colPicz = piczIdx;
       break;
     }
   }
@@ -1181,7 +1358,17 @@ function parseTableRows(rows: unknown[][]): ParsedMemberRow[] {
         if (d && m) bdayRaw = `${d} ${m}`;
       }
 
-      const member = buildParsedRow(firstName, lastName, phoneRaw, bdayRaw);
+      const rowFellowship = colFellowship !== -1 ? parseFellowshipValue(row[colFellowship]) : null;
+      const rowWorkerFlag = colWorker !== -1 ? parseBooleanFlag(row[colWorker]) : null;
+      const rowPiczFlag = colPicz !== -1 ? parseBooleanFlag(row[colPicz]) : null;
+
+      const member = buildParsedRow(firstName, lastName, phoneRaw, bdayRaw, {
+        fellowship: rowFellowship ?? defaults?.fellowship ?? Fellowship.YOUTH,
+        hasExplicitFellowship: Boolean(rowFellowship || defaults?.hasExplicitFellowship),
+        isWorker: rowWorkerFlag !== null ? rowWorkerFlag : Boolean(defaults?.isWorker),
+        isPicz: rowPiczFlag !== null ? rowPiczFlag : Boolean(defaults?.isPicz),
+        sourceLabel: defaults?.sourceLabel,
+      });
       if (member) parsed.push(member);
     }
     return parsed;
@@ -1212,7 +1399,7 @@ function parseTableRows(rows: unknown[][]): ParsedMemberRow[] {
     if (nameParts.length === 0) continue;
     const firstName = nameParts[0];
     const lastName = nameParts.slice(1).join(' ');
-    const member = buildParsedRow(firstName, lastName, phoneRaw, bdayRaw);
+    const member = buildParsedRow(firstName, lastName, phoneRaw, bdayRaw, defaults);
     if (member) parsed.push(member);
   }
 
@@ -1304,8 +1491,79 @@ function parseTextLines(rawText: string): ParsedMemberRow[] {
   return parsed;
 }
 
+function dedupeAndMergeParsedRows(rows: ParsedMemberRow[]): {
+  members: ParsedMemberRow[];
+  mergedCount: number;
+} {
+  const merged: ParsedMemberRow[] = [];
+  const byPhoneKey = new Map<string, number>();
+  const byNameKey = new Map<string, number>();
+  let mergedCount = 0;
+
+  for (const row of rows) {
+    const phoneKey =
+      row.normalizedPhone ||
+      (row.phone && row.phone !== 'NO-PHONE' ? row.phone.replace(/\D/g, '') : '');
+    const nameKey = `${row.firstName.trim().toLowerCase()}|${row.lastName.trim().toLowerCase()}`;
+
+    let existingIdx = phoneKey ? byPhoneKey.get(phoneKey) : undefined;
+    if (existingIdx === undefined && !phoneKey) {
+      existingIdx = byNameKey.get(nameKey);
+    }
+
+    if (existingIdx !== undefined) {
+      const existing = merged[existingIdx];
+      mergedCount += 1;
+
+      existing.isWorker = existing.isWorker || row.isWorker;
+      existing.isPicz = existing.isPicz || row.isPicz;
+
+      // Prefer explicit fellowship (e.g. Men / Women / Youth tab or Fellowship column) over generic Workers-tab fallback
+      if (!existing.hasExplicitFellowship && row.hasExplicitFellowship) {
+        existing.fellowship = row.fellowship;
+        existing.hasExplicitFellowship = true;
+      }
+
+      if (!existing.lastName && row.lastName) {
+        existing.lastName = row.lastName;
+      }
+      if (!existing.birthDay && row.birthDay) {
+        existing.birthDay = row.birthDay;
+      }
+      if (!existing.birthMonth && row.birthMonth) {
+        existing.birthMonth = row.birthMonth;
+      }
+      if (!existing.dateOfBirthISO && row.dateOfBirthISO) {
+        existing.dateOfBirthISO = row.dateOfBirthISO;
+      }
+      if (!existing.birthdayDisplay && row.birthdayDisplay) {
+        existing.birthdayDisplay = row.birthdayDisplay;
+      }
+      if (row.sources && row.sources.length > 0) {
+        const mergedSources = new Set([...(existing.sources || []), ...row.sources]);
+        existing.sources = Array.from(mergedSources);
+      }
+    } else {
+      const copy: ParsedMemberRow = {
+        ...row,
+        sources: row.sources ? [...row.sources] : [],
+      };
+      const newIdx = merged.length;
+      merged.push(copy);
+      if (phoneKey) {
+        byPhoneKey.set(phoneKey, newIdx);
+      }
+      byNameKey.set(nameKey, newIdx);
+    }
+  }
+
+  return { members: merged, mergedCount };
+}
+
 async function extractMembersFromFile(file: File): Promise<{
   members: ParsedMemberRow[];
+  mergedCount: number;
+  sheetNames: string[];
   warnings: string[];
 }> {
   const fileName = file.name.toLowerCase();
@@ -1314,14 +1572,27 @@ async function extractMembersFromFile(file: File): Promise<{
 
   if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls') || fileName.endsWith('.csv')) {
     const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
-    const firstSheetName = workbook.SheetNames[0];
-    if (!firstSheetName) {
-      return { members: [], warnings: ['No sheets found in the uploaded spreadsheet.'] };
+    if (workbook.SheetNames.length === 0) {
+      return {
+        members: [],
+        mergedCount: 0,
+        sheetNames: [],
+        warnings: ['No sheets found in the uploaded spreadsheet.'],
+      };
     }
-    const sheet = workbook.Sheets[firstSheetName];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
-    const members = parseTableRows(rows);
-    return { members, warnings };
+
+    const allRows: ParsedMemberRow[] = [];
+    for (const sheetName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[sheetName];
+      if (!sheet) continue;
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+      const defaults = inferDefaultsFromSheetName(sheetName);
+      const sheetMembers = parseTableRows(rows, defaults);
+      allRows.push(...sheetMembers);
+    }
+
+    const { members, mergedCount } = dedupeAndMergeParsedRows(allRows);
+    return { members, mergedCount, sheetNames: workbook.SheetNames, warnings };
   }
 
   if (fileName.endsWith('.docx')) {
@@ -1339,23 +1610,44 @@ async function extractMembersFromFile(file: File): Promise<{
       });
       const tableMembers = parseTableRows(tableRows);
       if (tableMembers.length > 0) {
-        return { members: tableMembers, warnings };
+        const { members, mergedCount } = dedupeAndMergeParsedRows(tableMembers);
+        return { members, mergedCount, sheetNames: ['Word Table'], warnings };
       }
     }
 
     // Fallback to raw text line extraction
     const textResult = await mammoth.extractRawText({ buffer });
     const textMembers = parseTextLines(textResult.value || '');
-    return { members: textMembers, warnings };
+    const { members, mergedCount } = dedupeAndMergeParsedRows(textMembers);
+    return { members, mergedCount, sheetNames: ['Word Document'], warnings };
   }
 
   throw new Error('Unsupported file type. Please upload .xlsx, .xls, .csv, or .docx.');
 }
 
+function mapFellowshipToLegacyCategory(fellowship: Fellowship, isWorker: boolean): {
+  category: PersonCategory;
+  subCategory: string;
+} {
+  if (isWorker) {
+    return {
+      category: PersonCategory.WORKER,
+      subCategory: fellowship === Fellowship.YOUTH ? 'YOUTH_WORKER' : 'ADULT_WORKER',
+    };
+  }
+  if (fellowship === Fellowship.YOUTH) {
+    return { category: PersonCategory.YOUTH, subCategory: 'YOUTH' };
+  }
+  return { category: PersonCategory.ADULT, subCategory: 'ADULT' };
+}
+
 async function upsertParsedMembers(
   churchId: string,
-  members: ParsedMemberRow[]
+  rawMembers: ParsedMemberRow[]
 ): Promise<ImportMembersResponse> {
+  // Always deduplicate/merge incoming rows by normalized 11-digit phone before DB writes
+  const { members } = dedupeAndMergeParsedRows(rawMembers);
+
   const existingPeople = await prisma.person.findMany({
     where: { churchId },
     select: {
@@ -1364,21 +1656,24 @@ async function upsertParsedMembers(
       lastName: true,
       phone: true,
       phoneLast4: true,
+      fellowship: true,
+      isWorker: true,
+      isPicz: true,
     },
   });
 
-  const byNormalizedPhone = new Map<string, string>();
-  const byFullName = new Map<string, string>();
+  const byNormalizedPhone = new Map<string, (typeof existingPeople)[number]>();
+  const byFullName = new Map<string, (typeof existingPeople)[number]>();
 
   for (const p of existingPeople) {
     const norm = normalizePhoneNumber(p.phone);
     if (norm.isValid && norm.e164) {
-      byNormalizedPhone.set(norm.e164, p.id);
+      byNormalizedPhone.set(norm.e164, p);
     } else if (p.phone && p.phone !== 'NO-PHONE') {
-      byNormalizedPhone.set(p.phone.trim(), p.id);
+      byNormalizedPhone.set(p.phone.trim(), p);
     }
     const nameKey = `${p.firstName.trim().toLowerCase()}|${p.lastName.trim().toLowerCase()}`;
-    byFullName.set(nameKey, p.id);
+    byFullName.set(nameKey, p);
   }
 
   let createdCount = 0;
@@ -1396,7 +1691,7 @@ async function upsertParsedMembers(
     const phoneInfo = normalizePhoneField(row.phone || row.normalizedPhone || '');
     const nameKey = `${firstName.toLowerCase()}|${lastName.toLowerCase()}`;
 
-    const matchedId =
+    const matched =
       (phoneInfo.normalizedPhone ? byNormalizedPhone.get(phoneInfo.normalizedPhone) : undefined) ||
       byFullName.get(nameKey);
 
@@ -1407,14 +1702,22 @@ async function upsertParsedMembers(
         ? new Date(row.dateOfBirthISO)
         : null;
 
-    if (matchedId) {
+    const fellowship = row.fellowship ?? Fellowship.YOUTH;
+    const isWorker = matched ? Boolean(matched.isWorker || row.isWorker) : Boolean(row.isWorker);
+    const isPicz = matched ? Boolean(matched.isPicz || row.isPicz) : Boolean(row.isPicz);
+    const legacy = mapFellowshipToLegacyCategory(fellowship, isWorker);
+
+    if (matched) {
       await prisma.person.update({
-        where: { id: matchedId },
+        where: { id: matched.id },
         data: {
           firstName,
           lastName,
-          category: PersonCategory.YOUTH,
-          subCategory: 'YOUTH',
+          fellowship,
+          isWorker,
+          isPicz,
+          category: legacy.category,
+          subCategory: legacy.subCategory,
           status: PersonStatus.MEMBER,
           isActive: true,
           ...(phoneInfo.phone !== 'NO-PHONE'
@@ -1435,8 +1738,11 @@ async function upsertParsedMembers(
           lastName,
           phone: phoneInfo.phone,
           phoneLast4: phoneInfo.phoneLast4,
-          category: PersonCategory.YOUTH,
-          subCategory: 'YOUTH',
+          fellowship,
+          isWorker,
+          isPicz,
+          category: legacy.category,
+          subCategory: legacy.subCategory,
           status: PersonStatus.MEMBER,
           birthDay,
           birthMonth,
@@ -1444,9 +1750,9 @@ async function upsertParsedMembers(
         },
       });
       if (phoneInfo.normalizedPhone) {
-        byNormalizedPhone.set(phoneInfo.normalizedPhone, created.id);
+        byNormalizedPhone.set(phoneInfo.normalizedPhone, created);
       }
-      byFullName.set(nameKey, created.id);
+      byFullName.set(nameKey, created);
       createdCount += 1;
     }
   }
@@ -1457,7 +1763,7 @@ async function upsertParsedMembers(
     updatedCount,
     skippedCount,
     totalProcessed: createdCount + updatedCount,
-    message: `Imported ${createdCount + updatedCount} Youth members (${createdCount} new, ${updatedCount} updated${skippedCount > 0 ? `, ${skippedCount} skipped` : ''}).`,
+    message: `Imported ${createdCount + updatedCount} members (${createdCount} new, ${updatedCount} updated${skippedCount > 0 ? `, ${skippedCount} skipped` : ''}).`,
   };
 }
 
@@ -1480,7 +1786,7 @@ export async function parseMembersFileAction(formData: FormData): Promise<ParseM
       return { success: false, error: 'File size exceeds 10MB limit.' };
     }
 
-    const { members, warnings } = await extractMembersFromFile(file);
+    const { members, mergedCount, sheetNames, warnings } = await extractMembersFromFile(file);
     if (members.length === 0) {
       return {
         success: false,
@@ -1494,6 +1800,8 @@ export async function parseMembersFileAction(formData: FormData): Promise<ParseM
       success: true,
       fileName: file.name,
       members,
+      mergedCount,
+      sheetNames,
       warnings,
     };
   } catch (error) {

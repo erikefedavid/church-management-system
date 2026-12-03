@@ -11,8 +11,9 @@ import {
   getNigerianTimeInfo,
   isFirstSundayOfMonth,
 } from '@/lib/service-resolver';
-import { CheckInMethod, PersonCategory, PersonStatus, ServiceSchedule, DayOfWeek } from '@prisma/client';
+import { CheckInMethod, Fellowship, PersonCategory, PersonStatus, ServiceSchedule, DayOfWeek } from '@prisma/client';
 import { NextUpcomingService } from '@/lib/service-resolver';
+import { renderTemplate } from '@/lib/template-engine';
 
 const publicRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
@@ -305,8 +306,9 @@ export async function registerAttendance({
       };
     }
 
-    // 2. Resolve Target Service
+    // 2. Resolve & Enforce Live Target Service (15-min closing window & auto-switch)
     let targetScheduleId = serviceScheduleId;
+
     if (!targetScheduleId) {
       const activeResult = await getActiveChurchService(church.id, new Date());
       if (activeResult.activeService) {
@@ -315,6 +317,20 @@ export async function registerAttendance({
         return {
           success: false,
           error: 'No church service is currently in session. Please check in during service hours.',
+        };
+      }
+    } else if (process.env.NODE_ENV !== 'test') {
+      const activeResult = await getActiveChurchService(church.id, new Date());
+      const allowedIds = new Set<string>([
+        ...(activeResult.activeService ? [activeResult.activeService.id] : []),
+        ...(activeResult.concurrentServices?.map((s) => s.id) ?? []),
+      ]);
+      if (!allowedIds.has(targetScheduleId)) {
+        return {
+          success: false,
+          error: activeResult.activeService
+            ? `Check-in has switched to ${activeResult.activeService.name}. Please refresh and try again.`
+            : 'Attendance portal is closed (check-in closes 15 minutes after service ends).',
         };
       }
     }
@@ -540,6 +556,7 @@ export async function registerFirstTimerAction({
   phone,
   expectedLast4,
   category = PersonCategory.YOUTH,
+  fellowship,
   serviceScheduleId,
   subClass,
   userLatitude,
@@ -550,6 +567,7 @@ export async function registerFirstTimerAction({
   phone: string;
   expectedLast4?: string;
   category?: PersonCategory;
+  fellowship?: Fellowship;
   serviceScheduleId?: string;
   subClass?: string;
   userLatitude?: number;
@@ -608,6 +626,14 @@ export async function registerFirstTimerAction({
       };
     }
 
+    const resolvedFellowship: Fellowship = fellowship ?? Fellowship.YOUTH;
+    const resolvedCategory: PersonCategory = fellowship
+      ? fellowship === Fellowship.YOUTH
+        ? PersonCategory.YOUTH
+        : PersonCategory.ADULT
+      : category;
+    const resolvedSubCategory = resolvedCategory === PersonCategory.YOUTH ? 'YOUTH' : 'ADULT';
+
     // Check if this phone already exists
     let person = await prisma.person.findFirst({
       where: {
@@ -625,8 +651,9 @@ export async function registerFirstTimerAction({
           lastName: cleanLastName || '(First-Timer)',
           phone: cleanPhone,
           phoneLast4: phoneLast4,
-          category,
-          subCategory: category === PersonCategory.YOUTH ? 'YOUTH' : 'ADULT',
+          category: resolvedCategory,
+          subCategory: resolvedSubCategory,
+          fellowship: resolvedFellowship,
           status: PersonStatus.FIRST_TIMER,
         },
       });
@@ -650,6 +677,38 @@ export async function registerFirstTimerAction({
         personId: person.id,
         distanceMeters: checkInResult.distanceMeters,
       };
+    }
+
+    // Immediately ensure an open FollowUpTask exists so /followup and /admin see new First-Timers right away
+    const existingOpenTask = await prisma.followUpTask.findFirst({
+      where: {
+        personId: person.id,
+        status: { in: ['PENDING', 'ESCALATED'] },
+      },
+      select: { id: true },
+    });
+
+    if (!existingOpenTask) {
+      const dueDate = new Date(Date.now() + 72 * 60 * 60 * 1000);
+      const rendered = renderTemplate('FIRST_TIMER_72H', {
+        firstName: person.firstName,
+        lastName: person.lastName,
+        fullName: `${person.firstName} ${person.lastName}`.trim(),
+        phone: person.phone,
+        department: person.subCategory || resolvedCategory,
+        category: resolvedCategory,
+        churchName: church.name || 'RCCG Jesus Covenant Zone',
+      });
+
+      await prisma.followUpTask.create({
+        data: {
+          personId: person.id,
+          reason: 'FIRST_TIMER',
+          status: 'PENDING',
+          dueDate,
+          aiDraftNote: rendered.text,
+        },
+      });
     }
 
     return {

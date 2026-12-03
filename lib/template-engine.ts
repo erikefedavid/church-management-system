@@ -23,6 +23,7 @@ export type TemplateTone = 'CASUAL_YOUTH' | 'WARM_FELLOWSHIP' | 'PASTORAL_CARE' 
 
 export interface TemplateContext {
   // Member Identity
+  title?: string | null; // e.g. "Bro", "Sis", "Dr", "Engr", "Pastor", "Elder", "Deaconess"
   firstName?: string | null;
   lastName?: string | null;
   fullName?: string | null;
@@ -31,6 +32,9 @@ export interface TemplateContext {
   // Church & Demographics
   churchName?: string | null; // Default: 'RCCG Jesus Covenant Zone'
   category?: 'YOUTH' | 'WORKER' | 'ADULT' | 'CHILD' | string | null;
+  fellowship?: 'YOUTH' | 'MENS' | 'WOMENS' | string | null;
+  isWorker?: boolean;
+  isPicz?: boolean;
   department?: string | null; // e.g. "Media", "Choir", "Ushering", "Technical"
   subCategory?: string | null;
 
@@ -559,4 +563,53 @@ export function renderTemplate(
       hasPhotoUrl: Boolean(context.photoUrl),
     },
   };
+}
+
+/**
+ * Generates a role- & title-tailored Birthday WhatsApp greeting (0-token, deterministic):
+ * - PICZ (isPicz)
+ * - Adult Worker (MENS/WOMENS + isWorker)
+ * - Youth Worker (YOUTH + isWorker)
+ * - Adult (MENS/WOMENS)
+ * - Youth (YOUTH)
+ */
+export function generateTailoredBirthdayGreeting(context: TemplateContext): string {
+  const rawFirst = context.firstName?.trim() || 'Beloved';
+  const cleanFirst = toTitleCase(rawFirst);
+  const rawTitle = context.title?.trim() || '';
+  const salutation = rawTitle ? `${rawTitle} ${cleanFirst}` : cleanFirst;
+  const churchName = context.churchName?.trim() || 'RCCG Jesus Covenant Zone';
+  const isAdult = context.fellowship === 'MENS' || context.fellowship === 'WOMENS' || context.category === 'ADULT';
+
+  let bank: string[];
+  if (context.isPicz) {
+    bank = [
+      `Happy Birthday, ${salutation}! We at ${churchName} honour God for your leadership, wisdom, and spiritual covering over our zone. May the Lord renew your strength like the eagle's and crown this new year with grace, peace, and overflowing fruitfulness. Amen!`,
+      `Warmest Birthday blessings, ${salutation}! Thank you for shepherding ${churchName} with such love and dedication. We pray for fresh anointing, divine health, and multiplied joy upon you and your family today and always.`,
+    ];
+  } else if (isAdult && context.isWorker) {
+    bank = [
+      `Happy Birthday, ${salutation}! On behalf of ${churchName}, we celebrate your life and thank God for your faithful service as a Church Worker. May the Lord reward your labour of love with peace in your home, divine health, and open doors in this new year!`,
+      `Warmest Happy Birthday, ${salutation}! We appreciate your maturity, dedication, and steady service in God's house at ${churchName}. May this new chapter bring greater favour, joy, and abundant blessings to you and your family.`,
+    ];
+  } else if (context.isWorker) {
+    bank = [
+      `Happy Birthday, ${salutation}! ${churchName} celebrates you today and thanks God for your commitment as a Youth Church Worker. May this new year bring fresh grace, supernatural speed, and undeniable testimonies in all you do!`,
+      `Big Happy Birthday, ${salutation}! Thank you for serving so faithfully in ${churchName}. As you step into a new year, may God honour your service with uncommon favour, wisdom, and joy!`,
+    ];
+  } else if (isAdult) {
+    bank = [
+      `Happy Birthday, ${salutation}! ${churchName} rejoices with you today. May the Lord bless you and keep you, grant you long life in good health, and fill your home with peace and gladness throughout this new year.`,
+      `Warmest Happy Birthday, ${salutation}! We thank God for the gift of your life in ${churchName}. May this new season bring you multiplied favour, strength, and answered prayers on every side.`,
+    ];
+  } else {
+    bank = [
+      `Happy Birthday, ${salutation}! Everyone at ${churchName} celebrates you today! May this new year launch you into wisdom, uncommon favour, and joyful testimonies in your walk with God and your goals!`,
+      `Big Happy Birthday, ${salutation}! Thank you for being a blessing to our youth family at ${churchName}. Wishing you a year filled with peace, growth, and God's goodness!`,
+    ];
+  }
+
+  const seed = context.phone || context.fullName || cleanFirst;
+  const { item } = selectDeterministicVariant(bank, seed);
+  return item;
 }

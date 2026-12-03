@@ -4,6 +4,35 @@ import React from 'react';
 import { Phone, MessageCircle, Cake } from 'lucide-react';
 import { BirthdayCelebrantItem } from '@/app/actions/birthdays';
 
+function BirthdayGroupBadges({
+  fellowship,
+  isPicz,
+}: {
+  fellowship: BirthdayCelebrantItem['fellowship'];
+  isWorker?: boolean;
+  isPicz: boolean;
+}) {
+  const isYouth = fellowship === 'YOUTH';
+  return (
+    <span className="inline-flex items-center gap-1.5 flex-wrap">
+      <span
+        className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+          isYouth
+            ? 'bg-blue-50 text-blue-900 border-blue-200'
+            : 'bg-slate-100 text-slate-800 border-slate-200'
+        }`}
+      >
+        {isYouth ? 'Youth' : 'Adult'}
+      </span>
+      {isPicz && (
+        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full border bg-emerald-50/80 text-emerald-900 border-emerald-200/80">
+          PICZ
+        </span>
+      )}
+    </span>
+  );
+}
+
 interface BirthdayTableProps {
   title: string;
   celebrants: BirthdayCelebrantItem[];
@@ -49,6 +78,11 @@ export default function BirthdayTable({
                       <span className="text-base font-bold text-slate-900 leading-snug">
                         {c.fullName}
                       </span>
+                      <BirthdayGroupBadges
+                        fellowship={c.fellowship}
+                        isWorker={c.isWorker}
+                        isPicz={c.isPicz}
+                      />
                       {c.isToday && (
                         <span className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
                           Today
@@ -121,6 +155,11 @@ export default function BirthdayTable({
                         <span className="text-sm font-semibold text-slate-900">
                           {c.fullName}
                         </span>
+                        <BirthdayGroupBadges
+                          fellowship={c.fellowship}
+                          isWorker={c.isWorker}
+                          isPicz={c.isPicz}
+                        />
                         {c.isToday && (
                           <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
                             Today

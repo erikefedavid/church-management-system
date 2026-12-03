@@ -1,4 +1,4 @@
-// 1. Setup & Generator
+//   1. Setup & Generator
 generator client {
   provider = "prisma-client-js"
 }
@@ -27,6 +27,12 @@ enum PersonCategory {
   YOUTH
   WORKER
   CHILD
+}
+
+enum Fellowship {
+  YOUTH
+  MENS
+  WOMENS
 }
 
 enum DayOfWeek {
@@ -125,6 +131,7 @@ model Person {
   churchId        String
   church          Church         @relation(fields: [churchId], references: [id], onDelete: Cascade)
 
+  title           String?        // Optional honorific: Bro, Sis, Dr, Engr, Pastor, Elder, Deaconess, Mr, Mrs
   firstName       String
   lastName        String
   phone           String         // Full phone e.g. "08012345678"
@@ -136,6 +143,9 @@ model Person {
   photoUrl        String?        // Profile / avatar picture for birthday flyer design
   category        PersonCategory @default(YOUTH)
   subCategory     String?        // "YOUTH_WORKER" | "ADULT_WORKER" | "YOUTH" | "ADULT" | "CHILD"
+  fellowship      Fellowship     @default(YOUTH)
+  isWorker        Boolean        @default(false)
+  isPicz          Boolean        @default(false)
   status          PersonStatus   @default(MEMBER)
   
   // Which calling group do they belong to? (Group A, B, C...)
@@ -155,6 +165,7 @@ model Person {
   @@index([churchId, phoneLast4])
   @@index([churchId, groupId])
   @@index([churchId, birthMonth, birthDay])
+  @@index([churchId, fellowship, isWorker])
 }
 
 // -------------------------------------------------------------

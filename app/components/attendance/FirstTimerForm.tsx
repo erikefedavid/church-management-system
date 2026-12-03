@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
-import { UserPlus, ArrowLeft, Heart, CheckCircle2 } from 'lucide-react';
-import { surfaceEntranceVariants, tactileTapProps } from '@/lib/motion';
-import { PersonCategory } from '@prisma/client';
+import { motion, AnimatePresence } from 'framer-motion';
+import { UserPlus, ArrowLeft, Heart, ChevronDown } from 'lucide-react';
+import { MOMENTUM_EASE, surfaceEntranceVariants, tactileTapProps } from '@/lib/motion';
+import { PersonCategory, Fellowship } from '@prisma/client';
 
 interface FirstTimerFormProps {
   initialPhoneDigits: string;
@@ -14,6 +14,7 @@ interface FirstTimerFormProps {
     lastName: string;
     phone: string;
     category: PersonCategory;
+    fellowship: Fellowship;
   }) => void;
   onBack: () => void;
 }
@@ -27,6 +28,8 @@ export default function FirstTimerForm({
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
+  const [ageGroup, setAgeGroup] = useState<'YOUTH' | 'ADULT'>('YOUTH');
+  const [adultFellowship, setAdultFellowship] = useState<Fellowship>(Fellowship.MENS);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -50,11 +53,17 @@ export default function FirstTimerForm({
       return;
     }
 
+    const resolvedFellowship =
+      ageGroup === 'YOUTH' ? Fellowship.YOUTH : adultFellowship;
+    const resolvedCategory =
+      ageGroup === 'YOUTH' ? PersonCategory.YOUTH : PersonCategory.ADULT;
+
     onSubmit({
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       phone: cleanPhone,
-      category: PersonCategory.YOUTH,
+      category: resolvedCategory,
+      fellowship: resolvedFellowship,
     });
   };
 
@@ -136,10 +145,72 @@ export default function FirstTimerForm({
           )}
         </div>
 
-        {/* Youth-only Congregation Badge */}
-        <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs">
-          <span className="font-bold text-slate-900">Fellowship</span>
-          <span className="font-extrabold text-blue-950">Youth / Young Adult</span>
+        {/* 2-button Group Selector + Conditional Adult Fellowship Dropdown */}
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-900 mb-1.5">
+              Group
+            </label>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Group">
+              {(
+                [
+                  { value: 'YOUTH', label: 'Youth' },
+                  { value: 'ADULT', label: 'Adult' },
+                ] as const
+              ).map((option) => {
+                const isSelected = ageGroup === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => setAgeGroup(option.value)}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold transition-[background-color,border-color,color,transform] duration-100 active:scale-[0.97] cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-700 border-blue-700 text-white shadow-xs'
+                        : 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <AnimatePresence initial={false}>
+            {ageGroup === 'ADULT' && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: MOMENTUM_EASE }}
+              >
+                <label
+                  htmlFor="adult-fellowship-select"
+                  className="block text-xs font-bold text-slate-900 mb-1"
+                >
+                  Adult Fellowship *
+                </label>
+                <div className="relative">
+                  <select
+                    id="adult-fellowship-select"
+                    value={adultFellowship}
+                    onChange={(e) => setAdultFellowship(e.target.value as Fellowship)}
+                    className="w-full min-h-[44px] appearance-none px-3 pr-9 rounded-xl border border-slate-300 bg-slate-50 text-slate-950 text-xs font-semibold focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                  >
+                    <option value={Fellowship.MENS}>Man</option>
+                    <option value={Fellowship.WOMENS}>Woman</option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-4 h-4 text-slate-600 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Submit Button */}

@@ -31,6 +31,7 @@ interface BirthdayCalendarProps {
   celebrants: BirthdayCelebrantItem[];
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onSelectMonth: (month: number) => void;
   onSelectDay: (month: number, day: number) => void;
   onResetToToday: () => void;
 }
@@ -45,6 +46,7 @@ export default function BirthdayCalendar({
   celebrants,
   onPrevMonth,
   onNextMonth,
+  onSelectMonth,
   onSelectDay,
   onResetToToday,
 }: BirthdayCalendarProps) {
@@ -79,21 +81,33 @@ export default function BirthdayCalendar({
         <button
           type="button"
           onClick={onPrevMonth}
-          className="w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-center transition-colors active:scale-[0.97]"
+          className="w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-center transition-colors active:scale-[0.97] cursor-pointer"
           aria-label="Previous month"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
 
         <div className="flex flex-col items-center min-w-0">
-          <h2 className="text-sm font-bold text-slate-900 truncate">
-            {MONTH_NAMES[viewMonth - 1]} {viewYear}
-          </h2>
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="Select month"
+              value={viewMonth}
+              onChange={(e) => onSelectMonth(Number(e.target.value))}
+              className="text-sm font-bold text-slate-900 bg-transparent hover:bg-slate-50 rounded-lg px-1.5 py-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+            >
+              {MONTH_NAMES.map((name, idx) => (
+                <option key={name} value={idx + 1}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <span className="text-sm font-bold text-slate-700 tabular-nums">{viewYear}</span>
+          </div>
           {!isViewingCurrentMonth && (
             <button
               type="button"
               onClick={onResetToToday}
-              className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline underline-offset-2 py-1 px-2 min-h-[32px]"
+              className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline underline-offset-2 py-0.5 px-2 min-h-[28px] cursor-pointer"
             >
               Jump to today
             </button>
@@ -103,7 +117,7 @@ export default function BirthdayCalendar({
         <button
           type="button"
           onClick={onNextMonth}
-          className="w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-center transition-colors active:scale-[0.97]"
+          className="w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-center transition-colors active:scale-[0.97] cursor-pointer"
           aria-label="Next month"
         >
           <ChevronRight className="w-4 h-4" />

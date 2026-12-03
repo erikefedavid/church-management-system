@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { Fellowship } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
   detectAbsenteeMembers,
@@ -28,6 +29,8 @@ export type RadarFilterType =
   | 'ESCALATED'
   | 'ALL';
 
+export type FellowshipFilterType = 'ALL' | 'YOUTH' | 'MENS' | 'WOMENS' | 'WORKERS';
+
 export interface RadarMetrics {
   missed1WeekCount: number;
   missed2WeeksCount: number;
@@ -48,6 +51,9 @@ export interface FollowUpMemberQueueItem {
   phoneLast4: string;
   category: string;
   subCategory: string | null;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
   status: 'MEMBER' | 'FIRST_TIMER' | 'EVANGELISM';
   reason: 'FIRST_TIMER' | 'MISSED_1_WEEK' | 'MISSED_2_WEEKS' | 'DORMANT_CRITICAL';
   taskStatus?: 'PENDING' | 'CONTACTED' | 'ESCALATED';
@@ -74,6 +80,7 @@ export interface FollowUpMemberQueueItem {
 // ---------------------------------------------------------------------------
 export async function getFollowUpRadarDashboardAction(filters: {
   filter?: RadarFilterType;
+  fellowshipFilter?: FellowshipFilterType;
   searchQuery?: string;
 } = {}): Promise<{
   success: boolean;
@@ -82,7 +89,7 @@ export async function getFollowUpRadarDashboardAction(filters: {
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['FOLLOWUP', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return {
         success: false,
@@ -156,23 +163,36 @@ export async function getFollowUpRadarDashboardAction(filters: {
       );
     }
 
-    // 3. Fetch recent call notes for all returned members in 1 batch query
+    // 3. Fetch recent call notes & congregation flags for all returned members in parallel batch queries
     const personIds = rawMembers.map((m) => m.personId);
-    const recentResults = await prisma.followUpResult.findMany({
-      where: {
-        personId: { in: personIds },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-      select: {
-        id: true,
-        personId: true,
-        callerName: true,
-        outcome: true,
-        note: true,
-        createdAt: true,
-      },
-    });
+    const [recentResults, personFlags] = await Promise.all([
+      prisma.followUpResult.findMany({
+        where: {
+          personId: { in: personIds },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: {
+          id: true,
+          personId: true,
+          callerName: true,
+          outcome: true,
+          note: true,
+          createdAt: true,
+        },
+      }),
+      prisma.person.findMany({
+        where: { id: { in: personIds } },
+        select: {
+          id: true,
+          fellowship: true,
+          isWorker: true,
+          isPicz: true,
+        },
+      }),
+    ]);
+
+    const flagsByPerson = new Map(personFlags.map((p) => [p.id, p]));
 
     const notesByPerson = new Map<string, typeof recentResults>();
     for (const res of recentResults) {
@@ -184,8 +204,9 @@ export async function getFollowUpRadarDashboardAction(filters: {
     }
 
     const now = Date.now();
-    const formattedQueue: FollowUpMemberQueueItem[] = rawMembers.map((m) => {
+    let formattedQueue: FollowUpMemberQueueItem[] = rawMembers.map((m) => {
       const isOverdue = m.dueDate ? m.dueDate.getTime() < now : false;
+      const flags = flagsByPerson.get(m.personId);
       const notes = (notesByPerson.get(m.personId) || []).map((n) => ({
         id: n.id,
         callerName: n.callerName,
@@ -208,6 +229,9 @@ export async function getFollowUpRadarDashboardAction(filters: {
         phoneLast4: m.phoneLast4,
         category: m.category,
         subCategory: m.subCategory,
+        fellowship: flags?.fellowship ?? 'YOUTH',
+        isWorker: flags?.isWorker ?? false,
+        isPicz: flags?.isPicz ?? false,
         status: m.status,
         reason: m.reason,
         taskStatus: m.taskStatus,
@@ -223,6 +247,14 @@ export async function getFollowUpRadarDashboardAction(filters: {
         recentNotes: notes,
       };
     });
+
+    const fellowshipFilter = filters.fellowshipFilter || 'ALL';
+    if (fellowshipFilter !== 'ALL') {
+      formattedQueue = formattedQueue.filter((item) => {
+        if (fellowshipFilter === 'WORKERS') return item.isWorker;
+        return item.fellowship === fellowshipFilter;
+      });
+    }
 
     const ngInfo = getNigerianTimeInfo();
     const lastUpdatedWat = `${ngInfo.formatted12Hour} WAT`;
@@ -273,7 +305,7 @@ export async function dispatchDirectMessageAction(params: {
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['FOLLOWUP', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return {
         success: false,
@@ -356,7 +388,7 @@ export async function polishFollowUpDraftAction(params: {
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['FOLLOWUP', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return {
         success: false,
@@ -433,7 +465,7 @@ export async function completeFollowUpTaskAction(params: {
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['FOLLOWUP', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return { success: false, message: '', error: auth.error || 'Unauthorized staff access.' };
     }
@@ -513,7 +545,7 @@ export async function triggerRadarSyncAction(): Promise<{
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['FOLLOWUP', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return {
         success: false,

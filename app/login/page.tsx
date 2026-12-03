@@ -13,7 +13,6 @@ import {
   EyeOff,
   UserCheck,
   HeartHandshake,
-  Cake,
   ArrowLeft,
 } from 'lucide-react';
 import { loginAction, type StaffRole } from '../actions/auth';
@@ -38,21 +37,12 @@ const ROLE_OPTIONS: {
   },
   {
     id: 'FOLLOWUP',
-    label: 'Follow-Up Team',
+    label: 'Follow-Up',
     description:
-      'Follow-Up workers view recent first-timers and missed Sundays, and log outreach notes.',
+      'Follow-Up workers view recent first-timers, missed Sundays, and upcoming birthdays, and log outreach notes.',
     placeholder: 'Enter follow-up password or PIN',
     icon: HeartHandshake,
     allowedPrefix: '/followup',
-  },
-  {
-    id: 'MEDIA',
-    label: 'Birthdays / Media',
-    description:
-      'Media team views upcoming youth birthdays and monthly birthday schedules.',
-    placeholder: 'Enter media password or PIN',
-    icon: Cake,
-    allowedPrefix: '/birthdays',
   },
   {
     id: 'ADMIN',
@@ -145,8 +135,8 @@ export default function StaffLoginPage() {
             </div>
           </div>
 
-          {/* 4-Role Selector */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1.5 border border-slate-200">
+          {/* 3-Role Selector */}
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1.5 border border-slate-200">
             {ROLE_OPTIONS.map((role) => {
               const Icon = role.icon;
               const isSelected = selectedRole === role.id;

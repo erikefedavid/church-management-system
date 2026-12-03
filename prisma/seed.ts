@@ -1,4 +1,4 @@
-import { PrismaClient, DayOfWeek, PersonStatus, PersonCategory, UserRole } from '@prisma/client';
+import { PrismaClient, DayOfWeek, PersonStatus, PersonCategory, Fellowship, UserRole } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -110,9 +110,124 @@ async function main() {
   const inFourDaysDay = inFourDays.getDate();
   const inFourDaysMonth = inFourDays.getMonth() + 1;
 
-  // 4. Sample Youth Members
+  // 4. Full Congregation Sample Members (PICZ, Men, Women, Youth, Workers, First-Timers)
   const sampleMembers = [
-    // Today's Birthday Celebrant -> Appears on /birthdays TODAY!
+    // PICZ & Wife
+    {
+      firstName: 'Pastor Sunday',
+      lastName: 'Adeyemi',
+      phone: '08030000001',
+      phoneLast4: '0001',
+      birthDay: 12,
+      birthMonth: 5,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.MENS,
+      isWorker: true,
+      isPicz: true,
+      subCategory: 'ADULT_WORKER',
+      status: PersonStatus.MEMBER,
+    },
+    {
+      firstName: 'Pastor (Mrs) Grace',
+      lastName: 'Adeyemi',
+      phone: '08030000002',
+      phoneLast4: '0002',
+      birthDay: 24,
+      birthMonth: 7,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.WOMENS,
+      isWorker: true,
+      isPicz: true,
+      subCategory: 'ADULT_WORKER',
+      status: PersonStatus.MEMBER,
+    },
+    // Men's Fellowship
+    {
+      firstName: 'Elder Babatunde',
+      lastName: 'Ojo',
+      phone: '08031110011',
+      phoneLast4: '0011',
+      birthDay: 9,
+      birthMonth: 3,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.MENS,
+      isWorker: true,
+      isPicz: false,
+      subCategory: 'ADULT_WORKER',
+      status: PersonStatus.MEMBER,
+    },
+    {
+      firstName: 'Kunle',
+      lastName: 'Balogun',
+      phone: '08051110022',
+      phoneLast4: '0022',
+      birthDay: 19,
+      birthMonth: 10,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.MENS,
+      isWorker: false,
+      isPicz: false,
+      subCategory: 'ADULT',
+      status: PersonStatus.MEMBER,
+    },
+    {
+      firstName: 'Femi',
+      lastName: 'Olatunji',
+      phone: '08091110033',
+      phoneLast4: '0033',
+      birthDay: 3,
+      birthMonth: 6,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.MENS,
+      isWorker: false,
+      isPicz: false,
+      subCategory: 'ADULT',
+      status: PersonStatus.MEMBER,
+    },
+    // Women's Fellowship
+    {
+      firstName: 'Deaconess Folake',
+      lastName: 'Ogunleye',
+      phone: '08022220044',
+      phoneLast4: '0044',
+      birthDay: 14,
+      birthMonth: 1,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.WOMENS,
+      isWorker: true,
+      isPicz: false,
+      subCategory: 'ADULT_WORKER',
+      status: PersonStatus.MEMBER,
+    },
+    {
+      firstName: 'Funmi',
+      lastName: 'Adebayo',
+      phone: '08142220055',
+      phoneLast4: '0055',
+      birthDay: tomorrowDay,
+      birthMonth: tomorrowMonth,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.WOMENS,
+      isWorker: false,
+      isPicz: false,
+      subCategory: 'ADULT',
+      status: PersonStatus.MEMBER,
+    },
+    {
+      firstName: 'Bose',
+      lastName: 'Martins',
+      phone: '08162220066',
+      phoneLast4: '0066',
+      birthDay: 28,
+      birthMonth: 8,
+      category: PersonCategory.ADULT,
+      fellowship: Fellowship.WOMENS,
+      isWorker: false,
+      isPicz: false,
+      subCategory: 'FIRST_TIMER',
+      status: PersonStatus.FIRST_TIMER,
+    },
+    // Youth (Birthday TODAY!)
     {
       firstName: 'Toluwanimi',
       lastName: 'Adegoke',
@@ -121,11 +236,14 @@ async function main() {
       birthDay: todayDay,
       birthMonth: todayMonth,
       category: PersonCategory.YOUTH,
-      subCategory: 'MEDIA_TEAM',
+      fellowship: Fellowship.YOUTH,
+      isWorker: true,
+      isPicz: false,
+      subCategory: 'YOUTH_WORKER',
       photoUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',
       status: PersonStatus.MEMBER,
     },
-    // Tomorrow's Birthday Celebrant -> Appears in T-1 Media Flyer Alert Queue!
+    // Youth (Birthday TOMORROW!)
     {
       firstName: 'Chukwuebuka',
       lastName: 'Nnamdi',
@@ -134,11 +252,14 @@ async function main() {
       birthDay: tomorrowDay,
       birthMonth: tomorrowMonth,
       category: PersonCategory.YOUTH,
-      subCategory: 'CHOIR',
+      fellowship: Fellowship.YOUTH,
+      isWorker: true,
+      isPicz: false,
+      subCategory: 'YOUTH_WORKER',
       photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400',
       status: PersonStatus.MEMBER,
     },
-    // Upcoming Celebrant (in 4 days)
+    // Youth (Birthday in 4 days)
     {
       firstName: 'Damilola',
       lastName: 'Ogunlesi',
@@ -147,11 +268,14 @@ async function main() {
       birthDay: inFourDaysDay,
       birthMonth: inFourDaysMonth,
       category: PersonCategory.YOUTH,
-      subCategory: 'USHERING',
+      fellowship: Fellowship.YOUTH,
+      isWorker: true,
+      isPicz: false,
+      subCategory: 'YOUTH_WORKER',
       photoUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400',
       status: PersonStatus.MEMBER,
     },
-    // Collision Test 1 (Phone ends with 4567)
+    // Youth Collision Test 1 (Phone ends with 4567)
     {
       firstName: 'Emmanuel',
       lastName: 'Okonkwo',
@@ -160,11 +284,14 @@ async function main() {
       birthDay: 15,
       birthMonth: 8,
       category: PersonCategory.YOUTH,
-      subCategory: 'YOUTH_EXCO',
+      fellowship: Fellowship.YOUTH,
+      isWorker: true,
+      isPicz: false,
+      subCategory: 'YOUTH_WORKER',
       photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400',
       status: PersonStatus.MEMBER,
     },
-    // Collision Test 2 (Same last 4 digits: 4567 -> tests interactive card picker!)
+    // Youth Collision Test 2 (Same last 4 digits: 4567)
     {
       firstName: 'Samuel',
       lastName: 'Oladipo',
@@ -173,11 +300,14 @@ async function main() {
       birthDay: 22,
       birthMonth: 4,
       category: PersonCategory.YOUTH,
-      subCategory: 'TECHNICAL',
+      fellowship: Fellowship.YOUTH,
+      isWorker: false,
+      isPicz: false,
+      subCategory: 'YOUTH',
       photoUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=400',
       status: PersonStatus.MEMBER,
     },
-    // Member who missed 1 week -> Appears on /followup under "Missed 1 Sunday"
+    // Youth Missed 1 Sunday
     {
       firstName: 'Chidinma',
       lastName: 'Adeyemi',
@@ -186,11 +316,14 @@ async function main() {
       birthDay: 10,
       birthMonth: 11,
       category: PersonCategory.YOUTH,
-      subCategory: 'DRAMA',
+      fellowship: Fellowship.YOUTH,
+      isWorker: false,
+      isPicz: false,
+      subCategory: 'YOUTH',
       photoUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400',
       status: PersonStatus.MEMBER,
     },
-    // Member who missed 2 consecutive weeks -> Appears on /followup under "Missed 2 Consecutive Sundays"
+    // Youth Worker Missed 2 Consecutive Sundays
     {
       firstName: 'Tunde',
       lastName: 'Bakare',
@@ -199,11 +332,14 @@ async function main() {
       birthDay: 5,
       birthMonth: 2,
       category: PersonCategory.WORKER,
+      fellowship: Fellowship.YOUTH,
+      isWorker: true,
+      isPicz: false,
       subCategory: 'YOUTH_WORKER',
       photoUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=400',
       status: PersonStatus.MEMBER,
     },
-    // 72-Hour First Timer -> Appears on /followup under "First Timers (72h Care Window)"
+    // Youth First Timer
     {
       firstName: 'Blessing',
       lastName: 'Eze',
@@ -212,6 +348,9 @@ async function main() {
       birthDay: 18,
       birthMonth: 9,
       category: PersonCategory.YOUTH,
+      fellowship: Fellowship.YOUTH,
+      isWorker: false,
+      isPicz: false,
       subCategory: 'FIRST_TIMER',
       photoUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=400',
       status: PersonStatus.FIRST_TIMER,
@@ -231,6 +370,10 @@ async function main() {
           birthDay: m.birthDay,
           birthMonth: m.birthMonth,
           photoUrl: m.photoUrl,
+          category: m.category,
+          fellowship: m.fellowship,
+          isWorker: m.isWorker,
+          isPicz: m.isPicz,
           subCategory: m.subCategory,
           status: m.status,
         },
@@ -300,12 +443,64 @@ async function main() {
     }
   }
 
-  console.log('🎉 Test database seed finished successfully!');
-  console.log(`- Celebrant TODAY: Toluwanimi Adegoke (${todayMonth}/${todayDay}) - Last4: 1122`);
-  console.log(`- Celebrant TOMORROW (T-1 Media Alert): Chukwuebuka Nnamdi (${tomorrowMonth}/${tomorrowDay}) - Last4: 4455`);
-  console.log(`- Phone Collision Test: Emmanuel & Samuel (Both Last4: 4567)`);
-  console.log(`- Absence Radar Test: Chidinma (Missed 1 Week: 6543), Tunde (Missed 2 Weeks: 2233)`);
-  console.log(`- First-Timer (72h Care): Blessing Eze (Last4: 1212)`);
+  // 6. Seed Pending First-Timer Follow-Up Tasks & Sample Outreach Feed Logs
+  const firstTimerLast4s = ['1212', '0066'];
+  for (const last4 of firstTimerLast4s) {
+    const pId = createdPeople[last4];
+    if (!pId) continue;
+    const existingTask = await prisma.followUpTask.findFirst({
+      where: { personId: pId, status: { in: ['PENDING', 'ESCALATED'] } },
+    });
+    if (!existingTask) {
+      await prisma.followUpTask.create({
+        data: {
+          personId: pId,
+          reason: 'FIRST_TIMER',
+          status: 'PENDING',
+          dueDate: new Date(Date.now() + 72 * 60 * 60 * 1000),
+          aiDraftNote: 'Shalom! Thank you for worshipping with us at RCCG Jesus Covenant Zone. We loved having you!',
+        },
+      });
+    }
+  }
+
+  const chidinmaIdForLog = createdPeople['6543'];
+  if (chidinmaIdForLog) {
+    const existingLog = await prisma.followUpResult.findFirst({ where: { personId: chidinmaIdForLog } });
+    if (!existingLog) {
+      await prisma.followUpResult.create({
+        data: {
+          personId: chidinmaIdForLog,
+          callerName: 'Sister Funmi (Follow-Up Team)',
+          weekNumber: 49,
+          outcome: 'Prayed With',
+          note: 'Spoke with Chidinma—she travelled to Ibadan for a family wedding and will be back this Sunday.',
+        },
+      });
+    }
+  }
+
+  const femiIdForLog = createdPeople['0033'];
+  if (femiIdForLog) {
+    const existingLog = await prisma.followUpResult.findFirst({ where: { personId: femiIdForLog } });
+    if (!existingLog) {
+      await prisma.followUpResult.create({
+        data: {
+          personId: femiIdForLog,
+          callerName: 'Brother Kunle (Follow-Up Team)',
+          weekNumber: 49,
+          outcome: 'Contacted (WhatsApp)',
+          note: 'Sent a warm check-in message; he confirmed he was on shift duty and asked for prayer for work.',
+        },
+      });
+    }
+  }
+
+  console.log('🎉 Full-congregation test database seed finished successfully!');
+  console.log(`- PICZ & Wife: Pastor Sunday Adeyemi (0001), Pastor (Mrs) Grace Adeyemi (0002)`);
+  console.log(`- Men's Fellowship: Elder Babatunde Ojo (0011, Worker), Kunle Balogun (0022), Femi Olatunji (0033)`);
+  console.log(`- Women's Fellowship: Deaconess Folake Ogunleye (0044, Worker), Funmi Adebayo (0055), Bose Martins (0066, First-Timer)`);
+  console.log(`- Youth: Toluwanimi (1122, Birthday Today), Chukwuebuka (4455), Emmanuel & Samuel (4567 Collision), Blessing (1212, First-Timer)`);
 }
 
 main()

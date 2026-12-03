@@ -206,28 +206,39 @@ export function getSmartSundayLabel(year: number, month: number, dayOfMonth: num
  * - Intermediate services (First Service, Sunday School) strictly follow their normal scheduled time (0 min buffer)
  *   so they never clash with or delay the next service.
  */
-export function getServiceBufferEndTime(serviceName: string, officialEndTime: string): string {
+export function getServiceBufferEndTime(
+  serviceName: string,
+  officialEndTime: string,
+  hasFollowingServiceToday?: boolean
+): string {
   const [endHourStr, endMinuteStr] = officialEndTime.split(':');
   const endHour = Number(endHourStr) || 0;
   const endMinute = Number(endMinuteStr) || 0;
 
-  const lower = serviceName.toLowerCase();
-  let bufferMinutes = 0; // Strictly 0 grace for First Service and Sunday School (normal time)
+  let bufferMinutes = 0;
 
-  if (
-    lower.includes('second service') ||
-    lower.includes('thanksgiving service') ||
-    lower.includes('hour of mercy') ||
-    lower.includes('digging deep') ||
-    lower.includes('faith clinic') ||
-    lower.includes('youth') ||
-    lower.includes('oth')
-  ) {
-    bufferMinutes = 20; // Exactly 20 minutes extra grace buffer (not 2 hours)
+  if (hasFollowingServiceToday !== undefined) {
+    // Any standalone/final service today gets a strict 15-minute closing window;
+    // intermediate services with a following service hand over at 0 minutes.
+    bufferMinutes = hasFollowingServiceToday ? 0 : 15;
+  } else {
+    const lower = serviceName.toLowerCase();
+    if (
+      lower.includes('second service') ||
+      lower.includes('thanksgiving service') ||
+      lower.includes('hour of mercy') ||
+      lower.includes('digging deep') ||
+      lower.includes('faith clinic') ||
+      lower.includes('youth') ||
+      lower.includes('oth')
+    ) {
+      bufferMinutes = 15; // Portal closes strictly 15 minutes after service ends
+    }
   }
 
-  const totalMinutes = endHour * 60 + endMinute + bufferMinutes;
-  const newHour = Math.min(23, Math.floor(totalMinutes / 60));
+  // Clamp to 23:59 so late-night services (e.g. 23:50 + 15m) never wrap backwards to 23:05
+  const totalMinutes = Math.min(23 * 60 + 59, endHour * 60 + endMinute + bufferMinutes);
+  const newHour = Math.floor(totalMinutes / 60);
   const newMinute = totalMinutes % 60;
 
   return `${String(newHour).padStart(2, '0')}:${String(newMinute).padStart(2, '0')}`;
@@ -364,7 +375,14 @@ export async function getActiveChurchService(
   let isOvertime = false;
 
   for (const service of todayServices) {
-    const bufferEndTime = getServiceBufferEndTime(service.name, service.endTime);
+    const hasFollowingService = todayServices.some(
+      (other) => other.id !== service.id && other.startTime >= service.endTime
+    );
+    const bufferEndTime = getServiceBufferEndTime(
+      service.name,
+      service.endTime,
+      hasFollowingService
+    );
     if (currentTimeString >= service.startTime && currentTimeString <= bufferEndTime) {
       matchingServices.push(service);
     }

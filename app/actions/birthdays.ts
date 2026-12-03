@@ -1,9 +1,10 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { Fellowship } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getNigerianTimeInfo } from '@/lib/service-resolver';
-import { renderTemplate, formatBirthdayDate } from '@/lib/template-engine';
+import { renderTemplate, formatBirthdayDate, generateTailoredBirthdayGreeting } from '@/lib/template-engine';
 import { dispatchDirectMessage, generateWaMeLink, normalizePhoneNumber } from '@/lib/direct-dispatch';
 import { runBirthdayPipeline, calculateDaysUntilBirthday } from '@/lib/birthday-engine';
 import { requireStaffSession } from './auth';
@@ -21,8 +22,6 @@ export interface BirthdayMetrics {
   next7DaysCount: number;
   monthCount: number;
   totalCelebrantsThisYear: number;
-  totalLogsCount: number;
-  pendingFlyersCount: number;
   lastUpdatedWat: string;
   currentYear?: number;
   currentMonth?: number;
@@ -32,6 +31,7 @@ export interface BirthdayMetrics {
 
 export interface BirthdayCelebrantItem {
   personId: string;
+  title?: string | null;
   firstName: string;
   lastName: string;
   fullName: string;
@@ -40,20 +40,16 @@ export interface BirthdayCelebrantItem {
   phoneLast4: string;
   category: string;
   subCategory: string | null;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
   department: string;
-  photoUrl: string | null;
   birthDay: number;
   birthMonth: number;
   birthDateFormatted: string;
   daysUntil: number;
   isToday: boolean;
   isTomorrow: boolean;
-  tMinus1Log?: {
-    id: string;
-    status: string; // 'SENT' | 'ACKNOWLEDGED' | 'FLYER_READY'
-    flyerUrl?: string | null;
-    sentAt: string;
-  } | null;
   dayOfLog?: {
     id: string;
     status: string;
@@ -63,25 +59,10 @@ export interface BirthdayCelebrantItem {
   waMeGreetingUrl: string;
 }
 
-export interface BirthdayAuditLogItem {
-  id: string;
-  personId: string;
-  personName: string;
-  department: string;
-  year: number;
-  type: string;
-  status: string;
-  flyerUrl?: string | null;
-  sentAtFormatted: string;
-  sentAtIso: string;
-}
-
 export interface BirthdayDashboardResponse {
   success: boolean;
   metrics: BirthdayMetrics;
   celebrants: BirthdayCelebrantItem[];
-  flyerQueueCelebrants?: BirthdayCelebrantItem[];
-  recentLogs: BirthdayAuditLogItem[];
   error?: string;
 }
 
@@ -93,7 +74,7 @@ export async function getBirthdayDashboardAction(filters: {
   searchQuery?: string;
 } = {}): Promise<BirthdayDashboardResponse> {
   try {
-    const auth = await requireStaffSession(['MEDIA', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return {
         success: false,
@@ -103,12 +84,9 @@ export async function getBirthdayDashboardAction(filters: {
           next7DaysCount: 0,
           monthCount: 0,
           totalCelebrantsThisYear: 0,
-          totalLogsCount: 0,
-          pendingFlyersCount: 0,
           lastUpdatedWat: '',
         },
         celebrants: [],
-        recentLogs: [],
         error: auth.error || 'Unauthorized staff access.',
       };
     }
@@ -143,7 +121,6 @@ export async function getBirthdayDashboardAction(filters: {
     let tomorrowCount = 0;
     let next7DaysCount = 0;
     let monthCount = 0;
-    let pendingFlyersCount = 0;
 
     const formattedCelebrants: BirthdayCelebrantItem[] = [];
 
@@ -163,64 +140,60 @@ export async function getBirthdayDashboardAction(filters: {
       const isToday = daysUntil === 0;
       const isTomorrow = daysUntil === 1;
       const isNext7Days = daysUntil >= 0 && daysUntil <= 7;
-      const isThisMonth = bMonth === currentMonth && daysUntil <= 31;
+      const isThisMonth = bMonth === currentMonth;
 
       if (isToday) todayCount++;
       if (isTomorrow) tomorrowCount++;
       if (isNext7Days) next7DaysCount++;
       if (isThisMonth) monthCount++;
 
-      const tMinus1Log = p.birthdayLogs.find((l) => l.type === 'GRAPHICS_T_MINUS_1') || null;
       const dayOfLog = p.birthdayLogs.find((l) => l.type === 'DAY_OF_CELEBRATION') || null;
-
-      if ((isToday || isTomorrow) && (!tMinus1Log || tMinus1Log.status !== 'FLYER_READY')) {
-        pendingFlyersCount++;
-      }
 
       const normPhone = normalizePhoneNumber(p.phone);
       const dept = p.status === 'FIRST_TIMER' ? 'First-Timer' : 'Youth Member';
       const birthDateFormatted = formatBirthdayDate(bMonth, bDay);
 
-      // Pre-render 0-token celebratory message
-      const renderedGreeting = renderTemplate('BIRTHDAY_DAY_OF_DM', {
+      // Pre-render 0-token role- & title-tailored celebratory message
+      const greetingText = generateTailoredBirthdayGreeting({
+        title: p.title,
         firstName: p.firstName,
         lastName: p.lastName,
         fullName: `${p.firstName} ${p.lastName}`,
+        phone: p.phone,
         department: dept,
         subCategory: p.subCategory,
         category: p.category,
+        fellowship: p.fellowship ?? 'YOUTH',
+        isWorker: Boolean(p.isWorker),
+        isPicz: Boolean(p.isPicz),
         birthDateFormatted,
         churchName: church?.name || 'RCCG Jesus Covenant Zone',
       });
 
-      const waMeUrl = generateWaMeLink(normPhone.digitsOnly, renderedGreeting.text);
+      const waMeUrl = generateWaMeLink(normPhone.digitsOnly, greetingText);
+      const displayFullName = [p.title, p.firstName, p.lastName].filter(Boolean).join(' ').trim();
 
       formattedCelebrants.push({
         personId: p.id,
+        title: p.title ?? null,
         firstName: p.firstName,
         lastName: p.lastName,
-        fullName: `${p.firstName} ${p.lastName}`.trim(),
+        fullName: displayFullName,
         phone: p.phone,
         formattedPhone: normPhone.formattedNational || p.phone,
         phoneLast4: p.phoneLast4,
         category: p.category,
         subCategory: p.subCategory,
+        fellowship: p.fellowship ?? 'YOUTH',
+        isWorker: Boolean(p.isWorker),
+        isPicz: Boolean(p.isPicz),
         department: dept,
-        photoUrl: p.photoUrl,
         birthDay: bDay,
         birthMonth: bMonth,
         birthDateFormatted,
         daysUntil,
         isToday,
         isTomorrow,
-        tMinus1Log: tMinus1Log
-          ? {
-              id: tMinus1Log.id,
-              status: tMinus1Log.status,
-              flyerUrl: tMinus1Log.flyerUrl,
-              sentAt: tMinus1Log.sentAt.toISOString(),
-            }
-          : null,
         dayOfLog: dayOfLog
           ? {
               id: dayOfLog.id,
@@ -228,7 +201,7 @@ export async function getBirthdayDashboardAction(filters: {
               sentAt: dayOfLog.sentAt.toISOString(),
             }
           : null,
-        deterministicGreeting: renderedGreeting.text,
+        deterministicGreeting: greetingText,
         waMeGreetingUrl: waMeUrl,
       });
     }
@@ -270,45 +243,6 @@ export async function getBirthdayDashboardAction(filters: {
     // Sort by daysUntil asc
     filtered.sort((a, b) => a.daysUntil - b.daysUntil);
 
-    // Unfiltered next-7-days queue for MediaFlyerQueue so it does not inherit active timeframe filters
-    const flyerQueueCelebrants = formattedCelebrants
-      .filter((c) => c.daysUntil <= 7)
-      .sort((a, b) => a.daysUntil - b.daysUntil);
-
-    // Fetch recent 20 reminder logs
-    const recentLogs = await prisma.birthdayReminderLog.findMany({
-      where: church ? { person: { churchId: church.id } } : {},
-      orderBy: { sentAt: 'desc' },
-      take: 20,
-      include: {
-        person: {
-          select: { firstName: true, lastName: true, status: true },
-        },
-      },
-    });
-
-    const formattedLogs: BirthdayAuditLogItem[] = recentLogs.map((l) => ({
-      id: l.id,
-      personId: l.personId,
-      personName: `${l.person.firstName} ${l.person.lastName}`.trim(),
-      department: l.person.status === 'FIRST_TIMER' ? 'First-Timer' : 'Youth Member',
-      year: l.year,
-      type: l.type,
-      status: l.status,
-      flyerUrl: l.flyerUrl,
-      sentAtIso: l.sentAt.toISOString(),
-      sentAtFormatted: l.sentAt.toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    }));
-
-    const totalLogsCount = await prisma.birthdayReminderLog.count({
-      where: church ? { person: { churchId: church.id } } : {},
-    });
-
     const daysInCurrentMonth = new Date(Date.UTC(currentYear, currentMonth, 0)).getUTCDate();
     const isLast7DaysOfMonth = daysInCurrentMonth - currentDay < 7;
 
@@ -320,8 +254,6 @@ export async function getBirthdayDashboardAction(filters: {
         next7DaysCount,
         monthCount,
         totalCelebrantsThisYear: formattedCelebrants.length,
-        totalLogsCount,
-        pendingFlyersCount,
         lastUpdatedWat: `${ngTime.formatted12Hour} WAT`,
         currentYear,
         currentMonth,
@@ -329,8 +261,6 @@ export async function getBirthdayDashboardAction(filters: {
         isLast7DaysOfMonth,
       },
       celebrants: filtered,
-      flyerQueueCelebrants,
-      recentLogs: formattedLogs,
     };
   } catch (error) {
     console.error('Error in getBirthdayDashboardAction:', error);
@@ -342,12 +272,9 @@ export async function getBirthdayDashboardAction(filters: {
         next7DaysCount: 0,
         monthCount: 0,
         totalCelebrantsThisYear: 0,
-        totalLogsCount: 0,
-        pendingFlyersCount: 0,
         lastUpdatedWat: '',
       },
       celebrants: [],
-      recentLogs: [],
       error: error instanceof Error ? error.message : 'Failed to retrieve birthday dashboard',
     };
   }
@@ -363,13 +290,14 @@ export async function triggerBirthdayCronAction(): Promise<{
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['MEDIA', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return { success: false, message: '', error: auth.error || 'Unauthorized staff access.' };
     }
 
     const pipelineResult = await runBirthdayPipeline();
     revalidatePath('/birthdays');
+    revalidatePath('/followup');
 
     const t1Sent = pipelineResult.tMinus1.mediaAlertsSent;
     const dayOfDms = pipelineResult.dayOf.memberDmsSent;
@@ -394,7 +322,7 @@ export async function triggerBirthdayCronAction(): Promise<{
  */
 export async function dispatchManualBirthdayAlertAction(params: {
   personId: string;
-  type: 'T_MINUS_1_MEDIA' | 'DAY_OF_CELEBRATION' | 'DIRECT_MEMBER_DM';
+  type: 'DAY_OF_CELEBRATION' | 'DIRECT_MEMBER_DM';
 }): Promise<{
   success: boolean;
   message: string;
@@ -402,7 +330,7 @@ export async function dispatchManualBirthdayAlertAction(params: {
   error?: string;
 }> {
   try {
-    const auth = await requireStaffSession(['MEDIA', 'ADMIN']);
+    const auth = await requireStaffSession(['FOLLOWUP', 'MEDIA', 'ADMIN']);
     if (!auth.authorized) {
       return { success: false, message: '', error: auth.error || 'Unauthorized staff access.' };
     }
@@ -418,34 +346,6 @@ export async function dispatchManualBirthdayAlertAction(params: {
 
     const dept = person.status === 'FIRST_TIMER' ? 'First-Timer' : 'Youth Member';
     const birthDateFormatted = formatBirthdayDate(person.birthMonth, person.birthDay);
-
-    if (params.type === 'T_MINUS_1_MEDIA') {
-      await prisma.birthdayReminderLog.upsert({
-        where: {
-          personId_year_type: {
-            personId: person.id,
-            year: ngTime.year,
-            type: 'GRAPHICS_T_MINUS_1',
-          },
-        },
-        create: {
-          personId: person.id,
-          year: ngTime.year,
-          type: 'GRAPHICS_T_MINUS_1',
-          status: 'SENT',
-        },
-        update: {
-          status: 'SENT',
-          sentAt: new Date(),
-        },
-      });
-
-      revalidatePath('/birthdays');
-      return {
-        success: true,
-        message: `Media flyer prep logged for ${person.firstName}.`,
-      };
-    }
 
     if (params.type === 'DIRECT_MEMBER_DM') {
       const church = await prisma.church.findFirst();
@@ -488,6 +388,7 @@ export async function dispatchManualBirthdayAlertAction(params: {
       });
 
       revalidatePath('/birthdays');
+    revalidatePath('/followup');
       return {
         success: dispatchResult.success,
         message: `Birthday greeting processed via ${dispatchResult.provider} (${dispatchResult.status}).`,
@@ -517,6 +418,7 @@ export async function dispatchManualBirthdayAlertAction(params: {
       });
 
       revalidatePath('/birthdays');
+    revalidatePath('/followup');
       return {
         success: true,
         message: `Day-of celebration logged for ${person.firstName}.`,
@@ -530,61 +432,6 @@ export async function dispatchManualBirthdayAlertAction(params: {
       success: false,
       message: '',
       error: error instanceof Error ? error.message : 'Dispatch failed',
-    };
-  }
-}
-
-/**
- * 4. Update Graphic Flyer URL & Status
- */
-export async function updateFlyerStatusAction(params: {
-  personId: string;
-  year?: number;
-  flyerUrl?: string;
-  status: 'SENT' | 'ACKNOWLEDGED' | 'FLYER_READY';
-}): Promise<{ success: boolean; message: string; error?: string }> {
-  try {
-    const auth = await requireStaffSession(['MEDIA', 'ADMIN']);
-    if (!auth.authorized) {
-      return { success: false, message: '', error: auth.error || 'Unauthorized staff access.' };
-    }
-
-    const ngTime = getNigerianTimeInfo();
-    const targetYear = params.year || ngTime.year;
-
-    await prisma.birthdayReminderLog.upsert({
-      where: {
-        personId_year_type: {
-          personId: params.personId,
-          year: targetYear,
-          type: 'GRAPHICS_T_MINUS_1',
-        },
-      },
-      create: {
-        personId: params.personId,
-        year: targetYear,
-        type: 'GRAPHICS_T_MINUS_1',
-        status: params.status,
-        flyerUrl: params.flyerUrl?.trim() || null,
-      },
-      update: {
-        status: params.status,
-        flyerUrl: params.flyerUrl?.trim() || undefined,
-        sentAt: new Date(),
-      },
-    });
-
-    revalidatePath('/birthdays');
-    return {
-      success: true,
-      message: `Flyer status updated to "${params.status}".`,
-    };
-  } catch (error) {
-    console.error('Error updating flyer status:', error);
-    return {
-      success: false,
-      message: '',
-      error: error instanceof Error ? error.message : 'Failed to update flyer status',
     };
   }
 }

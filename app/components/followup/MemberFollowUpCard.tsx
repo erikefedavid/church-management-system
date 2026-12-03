@@ -21,6 +21,7 @@ import { renderTemplate } from '@/lib/template-engine';
 import { mapReasonToTemplateCategory } from '@/lib/absence-radar';
 import MessagePreviewBubble from './MessagePreviewBubble';
 import TaskOutcomeSelector from './TaskOutcomeSelector';
+import CongregationBadges from './CongregationBadges';
 
 interface MemberFollowUpCardProps {
   member: FollowUpMemberQueueItem;
@@ -184,6 +185,11 @@ export default function MemberFollowUpCard({
               <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${currentBadge.bg} ${currentBadge.text}`}>
                 {currentBadge.label}
               </span>
+              <CongregationBadges
+                fellowship={member.fellowship}
+                isWorker={member.isWorker}
+                isPicz={member.isPicz}
+              />
             </div>
 
             <div className="flex items-center gap-x-3 gap-y-1 text-sm sm:text-xs text-slate-700 mt-1 flex-wrap">

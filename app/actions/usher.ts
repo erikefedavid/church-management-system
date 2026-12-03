@@ -7,16 +7,71 @@ import {
   getNigerianDateMidnight,
   parseDateStringToMidnight,
 } from '@/lib/service-resolver';
-import { CheckInMethod, PersonCategory, PersonStatus } from '@prisma/client';
+import { CheckInMethod, Fellowship, PersonCategory, PersonStatus } from '@prisma/client';
 import { requireStaffSession } from './auth';
+import { renderTemplate } from '@/lib/template-engine';
 
-function computeYouthCounts(records: any[]) {
+export type UsherRosterFilter = 'ALL' | 'YOUTH' | 'MENS' | 'WOMENS' | 'WORKERS';
+
+function buildPersonFilterWhere(filter?: UsherRosterFilter) {
+  if (filter === 'YOUTH') return { fellowship: Fellowship.YOUTH };
+  if (filter === 'MENS') return { fellowship: Fellowship.MENS };
+  if (filter === 'WOMENS') return { fellowship: Fellowship.WOMENS };
+  if (filter === 'WORKERS') return { isWorker: true };
+  return {};
+}
+
+function filterAttendanceRecordsByCohort(records: any[], filter?: UsherRosterFilter) {
+  if (!filter || filter === 'ALL') return records;
+  return records.filter((r) => {
+    const p = r.person || r;
+    const fellowship = p?.fellowship || Fellowship.YOUTH;
+    if (filter === 'YOUTH') return fellowship === Fellowship.YOUTH;
+    if (filter === 'MENS') return fellowship === Fellowship.MENS;
+    if (filter === 'WOMENS') return fellowship === Fellowship.WOMENS;
+    if (filter === 'WORKERS') return Boolean(p?.isWorker);
+    return true;
+  });
+}
+
+function computeCongregationCounts(records: any[]) {
   const firstTimers = records.filter((r) => r.person?.status === 'FIRST_TIMER').length;
   const members = records.length - firstTimers;
+
+  // Deduplicate by personId for congregation cohort breakdown
+  const seenIds = new Set<string>();
+  const uniquePeople: any[] = [];
+  for (const r of records) {
+    const p = r.person || r;
+    const pid = r.personId || p?.id;
+    if (pid && !seenIds.has(pid)) {
+      seenIds.add(pid);
+      uniquePeople.push(p);
+    }
+  }
+
+  let youth = 0;
+  let men = 0;
+  let women = 0;
+  let workers = 0;
+
+  for (const p of uniquePeople) {
+    const f = p?.fellowship || Fellowship.YOUTH;
+    if (f === Fellowship.YOUTH) youth++;
+    else if (f === Fellowship.MENS) men++;
+    else if (f === Fellowship.WOMENS) women++;
+    if (p?.isWorker) workers++;
+  }
+
   return {
     total: records.length,
     members,
     firstTimers,
+    general: uniquePeople.length,
+    youth,
+    men,
+    women,
+    workers,
   };
 }
 
@@ -62,8 +117,8 @@ export async function usherGetServicesAction() {
       const endMins = eh * 60 + em;
       if (currentMins >= endMins) {
         latestCompletedService = svc;
-        // Ushers get 30 minutes after service endTime to mark latecomers
-        if (currentMins - endMins <= 30) {
+        // Ushers get 15 minutes after service endTime to mark latecomers (matching portal close rule)
+        if (currentMins - endMins <= 15) {
           usherGraceService = svc;
         }
         // Ended within the last 120 minutes (for report download)
@@ -107,10 +162,13 @@ export async function usherGetServicesAction() {
 }
 
 /**
- * 2. Get the full Youth roster sorted alphabetically (A-Z)
+ * 2. Get the full congregation roster sorted alphabetically (A-Z)
  * Joined with today's attendance status and arrival time (WAT).
  */
-export async function usherGetRosterAction(serviceScheduleId?: string) {
+export async function usherGetRosterAction(
+  serviceScheduleId?: string,
+  filter?: UsherRosterFilter
+) {
   try {
     const auth = await requireStaffSession(['USHER', 'ADMIN']);
     if (!auth.authorized) {
@@ -124,11 +182,12 @@ export async function usherGetRosterAction(serviceScheduleId?: string) {
 
     const today = getNigerianDateMidnight();
 
-    // Fetch all active members ordered alphabetically A to Z
+    // Fetch all active members across the congregation ordered alphabetically A to Z
     const people = await prisma.person.findMany({
       where: {
         churchId: church.id,
         isActive: true,
+        ...buildPersonFilterWhere(filter),
       },
       orderBy: [
         { firstName: 'asc' },
@@ -163,8 +222,18 @@ export async function usherGetRosterAction(serviceScheduleId?: string) {
       }
     }
 
+    let youthCount = 0;
+    let mensCount = 0;
+    let womensCount = 0;
+    let workersCount = 0;
+
     const roster = people.map((p) => {
       const att = attendanceMap.get(p.id);
+      if (p.fellowship === Fellowship.YOUTH) youthCount++;
+      else if (p.fellowship === Fellowship.MENS) mensCount++;
+      else if (p.fellowship === Fellowship.WOMENS) womensCount++;
+      if (p.isWorker) workersCount++;
+
       return {
         id: p.id,
         firstName: p.firstName,
@@ -173,6 +242,9 @@ export async function usherGetRosterAction(serviceScheduleId?: string) {
         phoneLast4: p.phoneLast4,
         category: p.category,
         subCategory: p.subCategory || null,
+        fellowship: p.fellowship,
+        isWorker: p.isWorker,
+        isPicz: p.isPicz,
         status: p.status,
         isCheckedIn: !!att,
         checkInTime: att?.time || null,
@@ -185,6 +257,13 @@ export async function usherGetRosterAction(serviceScheduleId?: string) {
       roster,
       totalMembers: people.length,
       checkedInCount: attendanceMap.size,
+      counts: {
+        general: people.length,
+        youth: youthCount,
+        men: mensCount,
+        women: womensCount,
+        workers: workersCount,
+      },
     };
   } catch (error) {
     console.error('Error fetching usher roster:', error);
@@ -193,9 +272,12 @@ export async function usherGetRosterAction(serviceScheduleId?: string) {
 }
 
 /**
- * 3. Search Youth members by first name, last name, or phone number.
+ * 3. Search congregation members by first name, last name, or phone number.
  */
-export async function usherSearchMembersAction(query: string) {
+export async function usherSearchMembersAction(
+  query: string,
+  filter?: UsherRosterFilter
+) {
   try {
     const auth = await requireStaffSession(['USHER', 'ADMIN']);
     if (!auth.authorized) {
@@ -216,6 +298,7 @@ export async function usherSearchMembersAction(query: string) {
       where: {
         churchId: church.id,
         isActive: true,
+        ...buildPersonFilterWhere(filter),
         OR: [
           { firstName: { contains: trimmed, mode: 'insensitive' } },
           { lastName: { contains: trimmed, mode: 'insensitive' } },
@@ -237,12 +320,15 @@ export async function usherSearchMembersAction(query: string) {
   }
 }
 
+export const usherSearchYouthAction = usherSearchMembersAction;
+
 /**
  * 4. Usher marks attendance manually for a person.
  * Returns exact arrival time (WAT) and updates record.
  */
 export async function usherCheckInAction({
   personId,
+  serviceScheduleId,
   subClass,
   usherUserId,
 }: {
@@ -257,12 +343,19 @@ export async function usherCheckInAction({
       return { success: false, error: auth.error || 'Unauthorized staff access.' };
     }
 
+    if (!serviceScheduleId) {
+      return {
+        success: false,
+        error: 'No active church service selected. Attendance marking is locked during off-hours.',
+      };
+    }
+
     const church = await prisma.church.findFirst();
     if (!church) {
       return { success: false, error: 'Church not found.' };
     }
 
-    // Ushers can mark during live service (including 20m buffer) OR up to 30m after service endTime
+    // Ushers can mark during live service (including 15m buffer) OR up to 15m after service endTime
     const activeRes = await getActiveChurchService(church.id, new Date());
     let targetService = activeRes.activeService;
 
@@ -274,7 +367,7 @@ export async function usherCheckInAction({
       for (const svc of activeRes.todayServices) {
         const [eh, em] = svc.endTime.split(':').map(Number);
         const endMins = eh * 60 + em;
-        if (currentMins >= endMins && currentMins - endMins <= 30) {
+        if (currentMins >= endMins && currentMins - endMins <= 15) {
           targetService = svc;
         }
       }
@@ -283,7 +376,14 @@ export async function usherCheckInAction({
     if (!targetService) {
       return {
         success: false,
-        error: 'Service grace window (30 mins) has ended. Attendance marking is now closed.',
+        error: 'No church service is currently live. Attendance marking is locked during off-hours.',
+      };
+    }
+
+    if (targetService.id !== serviceScheduleId) {
+      return {
+        success: false,
+        error: `Attendance marking is only open for the active service (${targetService.name}).`,
       };
     }
     const actualServiceId = targetService.id;
@@ -394,9 +494,12 @@ export async function usherUpdatePhoneAction({
 }
 
 /**
- * 6. Get today's attendance live list and Youth counts for the selected service.
+ * 6. Get today's attendance live list and congregation counts for the selected service.
  */
-export async function usherGetTodayAttendanceAction(serviceScheduleId?: string) {
+export async function usherGetTodayAttendanceAction(
+  serviceScheduleId?: string,
+  filter?: UsherRosterFilter
+) {
   try {
     const auth = await requireStaffSession(['USHER', 'ADMIN']);
     if (!auth.authorized) {
@@ -419,7 +522,7 @@ export async function usherGetTodayAttendanceAction(serviceScheduleId?: string) 
       whereClause.serviceScheduleId = serviceScheduleId;
     }
 
-    const records = await prisma.attendanceRecord.findMany({
+    const allRecords = await prisma.attendanceRecord.findMany({
       where: whereClause,
       include: {
         person: true,
@@ -431,11 +534,13 @@ export async function usherGetTodayAttendanceAction(serviceScheduleId?: string) 
       orderBy: { createdAt: 'desc' },
     });
 
+    const filteredRecords = filterAttendanceRecordsByCohort(allRecords, filter);
+
     return {
       success: true,
-      count: records.length,
-      counts: computeYouthCounts(records),
-      records,
+      count: filteredRecords.length,
+      counts: computeCongregationCounts(allRecords),
+      records: filteredRecords,
     };
   } catch (error) {
     console.error('Error fetching today attendance:', error);
@@ -444,13 +549,16 @@ export async function usherGetTodayAttendanceAction(serviceScheduleId?: string) 
 }
 
 /**
- * 7. Usher registers a Youth Member or First-Timer.
- * Phone number is completely OPTIONAL.
+ * 7. Usher registers a Congregation Member or First-Timer.
+ * Phone number is completely OPTIONAL (strict 11 digits if provided).
+ * Immediately creates an open FollowUpTask if status is FIRST_TIMER.
  */
 export async function usherRegisterPersonAction({
   firstName,
   lastName = '',
   phone = '',
+  fellowship = Fellowship.YOUTH,
+  isWorker = false,
   status = PersonStatus.MEMBER,
   serviceScheduleId,
   usherUserId,
@@ -458,6 +566,8 @@ export async function usherRegisterPersonAction({
   firstName: string;
   lastName?: string;
   phone?: string;
+  fellowship?: Fellowship;
+  isWorker?: boolean;
   roleType?: 'YOUTH';
   status?: PersonStatus;
   serviceScheduleId?: string;
@@ -492,6 +602,10 @@ export async function usherRegisterPersonAction({
       phoneLast4 = 'NONE';
     }
 
+    const targetFellowship: Fellowship = fellowship || Fellowship.YOUTH;
+    const mappedCategory =
+      targetFellowship === Fellowship.YOUTH ? PersonCategory.YOUTH : PersonCategory.ADULT;
+
     const person = await prisma.person.create({
       data: {
         churchId: church.id,
@@ -499,11 +613,52 @@ export async function usherRegisterPersonAction({
         lastName: (lastName || '').trim(),
         phone: cleanPhone,
         phoneLast4,
-        category: PersonCategory.YOUTH,
-        subCategory: 'YOUTH',
+        category: mappedCategory,
+        subCategory: targetFellowship,
+        fellowship: targetFellowship,
+        isWorker: status === PersonStatus.FIRST_TIMER ? false : Boolean(isWorker),
         status,
       },
     });
+
+    // Immediately create an open FollowUpTask for First-Timers so Follow-Up sees them right away
+    if (status === PersonStatus.FIRST_TIMER) {
+      const existingTask = await prisma.followUpTask.findFirst({
+        where: {
+          personId: person.id,
+          status: { in: ['PENDING', 'CONTACTED', 'ESCALATED'] },
+        },
+      });
+
+      if (!existingTask) {
+        const rendered = renderTemplate(
+          'FIRST_TIMER_72H',
+          {
+            firstName: person.firstName,
+            lastName: person.lastName,
+            fullName: `${person.firstName} ${person.lastName}`.trim(),
+            phone: person.phone,
+            department: person.subCategory || person.fellowship,
+            category: person.category,
+            churchName: 'RCCG Jesus Covenant Zone',
+          },
+          {
+            tone: 'CASUAL_YOUTH',
+            seed: person.phone !== 'NO-PHONE' ? person.phone : person.firstName,
+          }
+        );
+
+        await prisma.followUpTask.create({
+          data: {
+            personId: person.id,
+            reason: 'FIRST_TIMER',
+            status: 'PENDING',
+            dueDate: new Date(Date.now() + 72 * 60 * 60 * 1000),
+            aiDraftNote: rendered.text,
+          },
+        });
+      }
+    }
 
     // If an active service was selected, automatically mark attendance as well
     let checkInTime: string | null = null;
@@ -522,7 +677,7 @@ export async function usherRegisterPersonAction({
       success: true,
       person,
       checkInTime,
-      message: `Successfully registered ${person.firstName} ${person.lastName || ''} into the Youth roster.`,
+      message: `Successfully registered ${person.firstName} ${person.lastName || ''} into the congregation roster.`,
     };
   } catch (error) {
     console.error('Error in usher registering person:', error);
@@ -536,9 +691,11 @@ export async function usherRegisterPersonAction({
 export async function usherGetAttendanceHistoryAction({
   targetDate,
   serviceScheduleId,
+  filter,
 }: {
   targetDate?: string; // YYYY-MM-DD
   serviceScheduleId?: string;
+  filter?: UsherRosterFilter;
 }) {
   try {
     const auth = await requireStaffSession(['USHER', 'ADMIN']);
@@ -563,21 +720,23 @@ export async function usherGetAttendanceHistoryAction({
       whereClause.serviceScheduleId = serviceScheduleId;
     }
 
-    const records = await prisma.attendanceRecord.findMany({
+    const allRecords = await prisma.attendanceRecord.findMany({
       where: whereClause,
       include: {
         person: true,
         serviceSchedule: true,
       },
       orderBy: { createdAt: 'desc' },
-      take: 200,
+      take: 500,
     });
+
+    const filteredRecords = filterAttendanceRecordsByCohort(allRecords, filter);
 
     return {
       success: true,
-      records,
-      count: records.length,
-      counts: computeYouthCounts(records),
+      records: filteredRecords,
+      count: filteredRecords.length,
+      counts: computeCongregationCounts(allRecords),
     };
   } catch (error) {
     console.error('Error fetching attendance history:', error);
@@ -595,11 +754,16 @@ export interface TodayServiceReportItem {
   totalCount: number;
   membersCount: number;
   firstTimersCount: number;
+  generalCount: number;
+  youthCount: number;
+  mensCount: number;
+  womensCount: number;
+  workersCount: number;
   records: any[];
 }
 
 /**
- * 9. Get Today's Completed Services & Live Youth Attendance Breakdown.
+ * 9. Get Today's Completed Services & Live Congregation Attendance Breakdown.
  */
 export async function usherGetTodayServicesSummaryAction() {
   try {
@@ -650,7 +814,7 @@ export async function usherGetTodayServicesSummaryAction() {
         status = 'CONCLUDED';
       }
 
-      const counts = computeYouthCounts(svcRecords);
+      const counts = computeCongregationCounts(svcRecords);
 
       return {
         id: svc.id,
@@ -662,6 +826,11 @@ export async function usherGetTodayServicesSummaryAction() {
         totalCount: counts.total,
         membersCount: counts.members,
         firstTimersCount: counts.firstTimers,
+        generalCount: counts.general,
+        youthCount: counts.youth,
+        mensCount: counts.men,
+        womensCount: counts.women,
+        workersCount: counts.workers,
         records: svcRecords,
       };
     });

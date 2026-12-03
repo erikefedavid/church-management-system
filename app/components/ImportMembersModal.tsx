@@ -38,6 +38,8 @@ export default function ImportMembersModal({
   const [importing, setImporting] = useState(false);
   const [fileName, setFileName] = useState<string>('');
   const [previewRows, setPreviewRows] = useState<ParsedMemberRow[]>([]);
+  const [mergedCount, setMergedCount] = useState<number>(0);
+  const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -45,6 +47,8 @@ export default function ImportMembersModal({
   function resetState() {
     setFileName('');
     setPreviewRows([]);
+    setMergedCount(0);
+    setSheetNames([]);
     setParseError(null);
     setParsing(false);
     setImporting(false);
@@ -70,8 +74,12 @@ export default function ImportMembersModal({
       const res = await parseMembersFileAction(formData);
       if (res.success && res.members && res.members.length > 0) {
         setPreviewRows(res.members);
+        setMergedCount(res.mergedCount ?? 0);
+        setSheetNames(res.sheetNames ?? []);
       } else {
         setPreviewRows([]);
+        setMergedCount(0);
+        setSheetNames([]);
         setParseError(res.error || 'Could not extract any member rows from this file.');
       }
     } catch {
@@ -94,7 +102,7 @@ export default function ImportMembersModal({
       const res = await importMembersAction(previewRows);
       if (res.success) {
         onSuccessToast(
-          res.message || `Imported ${res.totalProcessed ?? previewRows.length} Youth members.`
+          res.message || `Imported ${res.totalProcessed ?? previewRows.length} members.`
         );
         if (onImported) onImported();
         handleClose();
@@ -123,9 +131,9 @@ export default function ImportMembersModal({
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Import Youth Members</h3>
+              <h3 className="text-base font-bold text-slate-900">Import Church Members</h3>
               <p className="text-xs text-slate-500 font-medium">
-                Upload Excel (.xlsx, .xls, .csv) or Word (.docx) to add or update members
+                Upload Excel (.xlsx, .xls, .csv) or Word (.docx) — single sheet or multi-tab workbooks
               </p>
             </div>
           </div>
@@ -165,9 +173,8 @@ export default function ImportMembersModal({
                 <p className="text-sm font-bold text-slate-800">
                   {fileName ? `Selected: ${fileName}` : 'Choose an Excel or Word file'}
                 </p>
-                <p className="text-xs text-slate-500">
-                  Columns or lines with <strong>First Name, Last Name, Phone</strong> and optional{' '}
-                  <strong>Birthday / DOB</strong>
+                <p className="text-xs text-slate-500 max-w-md">
+                  Supports columns <strong>Name, Phone, Birthday, Fellowship, Worker, PICZ</strong> or multi-tab Excel sheets named <strong>Youth, Men, Women, Workers</strong>. Duplicate phones merge automatically.
                 </p>
               </div>
 
@@ -204,17 +211,33 @@ export default function ImportMembersModal({
           {/* Preview Table */}
           {previewRows.length > 0 && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   <span className="text-xs font-bold text-slate-800">
-                    Preview: {previewRows.length} Youth Member{previewRows.length === 1 ? '' : 's'} Ready
+                    Preview: {previewRows.length} Unique Member{previewRows.length === 1 ? '' : 's'} Ready
                   </span>
                 </div>
                 <span className="text-[11px] font-medium text-slate-500">
-                  Duplicates by phone or name will update automatically
+                  {mergedCount > 0
+                    ? `Auto-merged ${mergedCount} duplicate row${mergedCount === 1 ? '' : 's'} by phone`
+                    : 'Duplicates by phone or name will update automatically'}
                 </span>
               </div>
+
+              {sheetNames.length > 1 && (
+                <div className="bg-blue-50/80 border border-blue-200 rounded-xl px-3 py-2 text-[11px] text-blue-900 font-medium flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold">Tabs scanned:</span>
+                  {sheetNames.map((s) => (
+                    <span
+                      key={s}
+                      className="px-2 py-0.5 rounded-full bg-white border border-blue-200 text-blue-800 font-semibold"
+                    >
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               <div className="border border-slate-200 rounded-2xl overflow-hidden">
                 <div className="max-h-64 overflow-y-auto">
@@ -224,44 +247,77 @@ export default function ImportMembersModal({
                         <th className="py-2.5 px-3">#</th>
                         <th className="py-2.5 px-3">Name</th>
                         <th className="py-2.5 px-3">Phone</th>
+                        <th className="py-2.5 px-3">Fellowship &amp; Roles</th>
                         <th className="py-2.5 px-3">Birthday</th>
                         <th className="py-2.5 px-3 text-right">Remove</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
-                      {previewRows.map((row, idx) => (
-                        <tr key={`${row.firstName}-${row.lastName}-${idx}`} className="hover:bg-slate-50/70">
-                          <td className="py-2 px-3 text-slate-400 font-semibold">{idx + 1}</td>
-                          <td className="py-2 px-3 font-bold text-slate-900">
-                            {row.firstName} {row.lastName}
-                          </td>
-                          <td className="py-2 px-3">
-                            {row.phone === 'NO-PHONE' ? (
-                              <span className="text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full text-[11px] font-semibold">
-                                No Phone
-                              </span>
-                            ) : (
-                              <span className="font-mono text-slate-700 font-medium">
-                                {row.phone}{' '}
-                                <span className="text-slate-400 text-[10px]">({row.phoneLast4})</span>
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 text-slate-600">
-                            {row.birthdayDisplay || <span className="text-slate-300">—</span>}
-                          </td>
-                          <td className="py-2 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveRow(idx)}
-                              aria-label={`Remove ${row.firstName} ${row.lastName}`}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {previewRows.map((row, idx) => {
+                        const fellowshipLabel =
+                          row.fellowship === 'MENS'
+                            ? 'Men'
+                            : row.fellowship === 'WOMENS'
+                            ? 'Women'
+                            : 'Youth';
+                        const fellowshipCls =
+                          row.fellowship === 'MENS'
+                            ? 'bg-sky-50 text-sky-700 border-sky-200'
+                            : row.fellowship === 'WOMENS'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200';
+
+                        return (
+                          <tr key={`${row.firstName}-${row.lastName}-${idx}`} className="hover:bg-slate-50/70">
+                            <td className="py-2 px-3 text-slate-400 font-semibold">{idx + 1}</td>
+                            <td className="py-2 px-3 font-bold text-slate-900">
+                              {row.firstName} {row.lastName}
+                            </td>
+                            <td className="py-2 px-3">
+                              {row.phone === 'NO-PHONE' ? (
+                                <span className="text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full text-[11px] font-semibold">
+                                  No Phone
+                                </span>
+                              ) : (
+                                <span className="font-mono text-slate-700 font-medium">
+                                  {row.phone}{' '}
+                                  <span className="text-slate-400 text-[10px]">({row.phoneLast4})</span>
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${fellowshipCls}`}>
+                                  {fellowshipLabel}
+                                </span>
+                                {row.isWorker && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-indigo-50 text-indigo-700 border-indigo-200">
+                                    Worker
+                                  </span>
+                                )}
+                                {row.isPicz && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                    PICZ
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-slate-600">
+                              {row.birthdayDisplay || <span className="text-slate-300">—</span>}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveRow(idx)}
+                                aria-label={`Remove ${row.firstName} ${row.lastName}`}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

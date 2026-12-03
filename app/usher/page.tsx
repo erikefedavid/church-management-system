@@ -19,7 +19,10 @@ import {
   History,
   Calendar,
   ChevronDown,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import {
   usherGetServicesAction,
   usherGetRosterAction,
@@ -30,11 +33,11 @@ import {
   usherGetAttendanceHistoryAction,
   usherGetTodayServicesSummaryAction,
   TodayServiceReportItem,
+  UsherRosterFilter,
 } from '../actions/usher';
-import { PersonCategory, PersonStatus } from '@prisma/client';
+import { Fellowship, PersonCategory, PersonStatus } from '@prisma/client';
 import Toast from '../components/Toast';
 import CustomDropdown from '../components/CustomDropdown';
-import ExportExcelModal from '../components/ExportExcelModal';
 import AmbientBackground from '../components/AmbientBackground';
 import { formatTimeRange12 } from '@/lib/service-resolver';
 
@@ -46,10 +49,45 @@ interface RosterMember {
   phoneLast4: string;
   category: PersonCategory;
   subCategory: string | null;
+  fellowship: Fellowship;
+  isWorker: boolean;
+  isPicz: boolean;
   status: PersonStatus;
   isCheckedIn: boolean;
   checkInTime: string | null;
   checkInMethod: string | null;
+}
+
+type ExportCohortKey = 'GENERAL' | 'YOUTH' | 'MENS' | 'WOMENS' | 'WORKERS';
+
+function deduplicateAttendanceRecords(records: any[]): any[] {
+  const seen = new Set<string>();
+  const unique: any[] = [];
+  for (const r of records || []) {
+    const p = r.person || r;
+    const pid = r.personId || p?.id || r.id;
+    if (pid && !seen.has(pid)) {
+      seen.add(pid);
+      unique.push(r);
+    }
+  }
+  return unique;
+}
+
+function getFellowshipBadge(fellowship?: Fellowship | string | null) {
+  if (fellowship === 'MENS') {
+    return { label: 'Men', color: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+  }
+  if (fellowship === 'WOMENS') {
+    return { label: 'Women', color: 'bg-rose-50 text-rose-700 border-rose-200' };
+  }
+  return { label: 'Youth', color: 'bg-blue-50 text-blue-700 border-blue-200' };
+}
+
+function getFellowshipFullLabel(fellowship?: Fellowship | string | null) {
+  if (fellowship === 'MENS') return "Men's Fellowship";
+  if (fellowship === 'WOMENS') return "Women's Fellowship";
+  return 'Youth';
 }
 
 export default function UsherHelpDesk() {
@@ -70,6 +108,7 @@ export default function UsherHelpDesk() {
 
   // Roster state (A-Z)
   const [roster, setRoster] = useState<RosterMember[]>([]);
+  const [cohortFilter, setCohortFilter] = useState<UsherRosterFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [checkingInId, setCheckingInId] = useState<string | null>(null);
 
@@ -89,12 +128,13 @@ export default function UsherHelpDesk() {
   const [newPhoneNumber, setNewPhoneNumber] = useState('');
   const [submittingPhone, setSubmittingPhone] = useState(false);
 
-  // Add New Person modal state (Youth-only)
+  // Add New Person modal state (Full Congregation)
   const [showAddPersonModal, setShowAddPersonModal] = useState(false);
   const [newFirstName, setNewFirstName] = useState('');
   const [newLastName, setNewLastName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newRoleType, setNewRoleType] = useState<'YOUTH'>('YOUTH');
+  const [newFellowship, setNewFellowship] = useState<Fellowship>(Fellowship.YOUTH);
+  const [newIsWorker, setNewIsWorker] = useState<boolean>(false);
   const [newStatus, setNewStatus] = useState<PersonStatus>(PersonStatus.MEMBER);
   const [markAttendanceImmediately, setMarkAttendanceImmediately] = useState(true);
   const [submittingNewPerson, setSubmittingNewPerson] = useState(false);
@@ -124,7 +164,15 @@ export default function UsherHelpDesk() {
 
   useEffect(() => {
     if (!selectedServiceId) return;
-    const interval = setInterval(() => {
+    const interval = setInterval(async () => {
+      const serviceRes = await usherGetServicesAction();
+      if (serviceRes.success) {
+        setActiveService(serviceRes.activeService || null);
+        setJustFinishedService(serviceRes.justFinishedService || null);
+        setIsLiveNow(!!serviceRes.isLiveNow);
+        setNigerianTimeFormatted(serviceRes.nigerianTimeFormatted || '');
+        setNextUpcomingService(serviceRes.nextUpcomingService || null);
+      }
       loadRoster(selectedServiceId);
       loadTodayAttendance(selectedServiceId);
       loadTodayServicesSummary();
@@ -217,18 +265,46 @@ export default function UsherHelpDesk() {
     loadTodayAttendance(newServiceId);
   }
 
-  // Instant client-side search filter across full A-Z roster
+  // Congregation counts for filter pills
+  const rosterCounts = useMemo(() => {
+    let youth = 0;
+    let men = 0;
+    let women = 0;
+    let workers = 0;
+    for (const p of roster) {
+      const f = p.fellowship || 'YOUTH';
+      if (f === 'YOUTH') youth++;
+      else if (f === 'MENS') men++;
+      else if (f === 'WOMENS') women++;
+      if (p.isWorker) workers++;
+    }
+    return {
+      ALL: roster.length,
+      YOUTH: youth,
+      MENS: men,
+      WOMENS: women,
+      WORKERS: workers,
+    };
+  }, [roster]);
+
+  // Instant client-side search + cohort filter across full A-Z congregation roster
   const filteredRoster = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return roster;
 
     return roster.filter((person) => {
+      const f = person.fellowship || 'YOUTH';
+      if (cohortFilter === 'YOUTH' && f !== 'YOUTH') return false;
+      if (cohortFilter === 'MENS' && f !== 'MENS') return false;
+      if (cohortFilter === 'WOMENS' && f !== 'WOMENS') return false;
+      if (cohortFilter === 'WORKERS' && !person.isWorker) return false;
+
+      if (!q) return true;
       const fullName = `${person.firstName} ${person.lastName}`.toLowerCase();
       const phone = (person.phone || '').toLowerCase();
       const last4 = (person.phoneLast4 || '').toLowerCase();
       return fullName.includes(q) || phone.includes(q) || last4.includes(q);
     });
-  }, [roster, searchQuery]);
+  }, [roster, cohortFilter, searchQuery]);
 
   // Handle Usher 1-Tap Check-In with live arrival timestamp (Strictly scoped to live activeService)
   async function handleUsherCheckIn(person: RosterMember) {
@@ -334,14 +410,25 @@ export default function UsherHelpDesk() {
       return;
     }
 
+    const cleanDigits = newPhone.trim().replace(/\D/g, '');
+    if (cleanDigits.length > 0 && cleanDigits.length !== 11) {
+      setToast({
+        type: 'error',
+        title: 'Invalid Phone Number',
+        message: 'Phone number must be exactly 11 digits (or leave it blank).',
+      });
+      return;
+    }
+
     const shouldCheckIn = markAttendanceImmediately && isLiveNow && activeService;
 
     setSubmittingNewPerson(true);
     const res = await usherRegisterPersonAction({
       firstName: newFirstName,
       lastName: newLastName,
-      phone: newPhone,
-      roleType: newRoleType,
+      phone: cleanDigits,
+      fellowship: newFellowship,
+      isWorker: newStatus === PersonStatus.FIRST_TIMER ? false : newIsWorker,
       status: newStatus,
       serviceScheduleId: shouldCheckIn ? activeService.id : undefined,
     });
@@ -357,7 +444,8 @@ export default function UsherHelpDesk() {
       setNewFirstName('');
       setNewLastName('');
       setNewPhone('');
-      setNewRoleType('YOUTH');
+      setNewFellowship(Fellowship.YOUTH);
+      setNewIsWorker(false);
       setNewStatus(PersonStatus.MEMBER);
 
       // Refresh roster, roll call, and summary
@@ -375,18 +463,13 @@ export default function UsherHelpDesk() {
     }
   }
 
-  // Helper to format Youth role badge
-  function formatRoleBadge(person: RosterMember) {
-    if (person.status === 'FIRST_TIMER') {
-      return { label: 'Youth', color: 'bg-amber-50 text-amber-700 border-amber-200' };
-    }
-    return { label: 'Youth Member', color: 'bg-blue-50 text-blue-700 border-blue-200' };
-  }
-
   // Helper to format attendee status in roll call views
   function getCategoryDisplay(person: any) {
-    if (person?.status === 'FIRST_TIMER') return 'First-Timer';
-    return 'Youth Member';
+    const parts = [getFellowshipFullLabel(person?.fellowship)];
+    if (person?.isWorker) parts.push('Worker');
+    if (person?.isPicz) parts.push('PICZ');
+    if (person?.status === 'FIRST_TIMER') parts.push('First-Timer');
+    return parts.join(' • ');
   }
 
   const historyServiceOptions = useMemo(() => {
@@ -401,7 +484,7 @@ export default function UsherHelpDesk() {
   }, [services]);
 
   const statusOptions = [
-    { value: 'MEMBER', label: 'Youth Member (Existing)' },
+    { value: 'MEMBER', label: 'Member (Existing)' },
     { value: 'FIRST_TIMER', label: 'First-Timer (Visitor)' },
   ];
 
@@ -426,6 +509,195 @@ export default function UsherHelpDesk() {
       ? `${activeService.name}_${new Date().toISOString().slice(0, 10)}`
       : `Today_Attendance_${new Date().toISOString().slice(0, 10)}`;
 
+  // 5 duplicate-free export cohorts
+  const exportCohorts = useMemo(() => {
+    const deduped = deduplicateAttendanceRecords(recordsToExport);
+    const byCohort = (key: ExportCohortKey) =>
+      deduped.filter((r) => {
+        const p = r.person || r;
+        const f = p?.fellowship || 'YOUTH';
+        if (key === 'GENERAL') return true;
+        if (key === 'YOUTH') return f === 'YOUTH';
+        if (key === 'MENS') return f === 'MENS';
+        if (key === 'WOMENS') return f === 'WOMENS';
+        if (key === 'WORKERS') return Boolean(p?.isWorker);
+        return true;
+      });
+
+    return [
+      {
+        key: 'GENERAL' as ExportCohortKey,
+        title: 'General Congregation',
+        desc: 'All unique attendees across Youth, Men & Women',
+        records: byCohort('GENERAL'),
+        badgeColor: 'bg-slate-100 text-slate-800 border-slate-200',
+      },
+      {
+        key: 'YOUTH' as ExportCohortKey,
+        title: 'Youth',
+        desc: 'Youth Fellowship attendees present',
+        records: byCohort('YOUTH'),
+        badgeColor: 'bg-blue-50 text-blue-700 border-blue-200',
+      },
+      {
+        key: 'MENS' as ExportCohortKey,
+        title: "Men's Fellowship",
+        desc: "Men's Fellowship attendees present",
+        records: byCohort('MENS'),
+        badgeColor: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+      },
+      {
+        key: 'WOMENS' as ExportCohortKey,
+        title: "Women's Fellowship",
+        desc: "Women's Fellowship attendees present",
+        records: byCohort('WOMENS'),
+        badgeColor: 'bg-rose-50 text-rose-700 border-rose-200',
+      },
+      {
+        key: 'WORKERS' as ExportCohortKey,
+        title: 'Workers',
+        desc: 'Church Workers present',
+        records: byCohort('WORKERS'),
+        badgeColor: 'bg-amber-50 text-amber-700 border-amber-200',
+      },
+    ];
+  }, [recordsToExport]);
+
+  function formatAttendanceExportRow(r: any, idx: number) {
+    const p = r.person || r;
+    const fullName = `${p?.firstName || ''} ${p?.lastName || ''}`.trim();
+    const fellowshipLabel = getFellowshipFullLabel(p?.fellowship);
+    const roleParts: string[] = [];
+    if (p?.isWorker) roleParts.push('Worker');
+    if (p?.isPicz) roleParts.push('PICZ');
+    const roleLabel = roleParts.length > 0 ? roleParts.join(', ') : 'Member';
+    const statusLabel = p?.status === 'FIRST_TIMER' ? 'First-Timer' : 'Member';
+    const serviceName = r.serviceSchedule?.name || exportLabel;
+    const timeArrived = new Date(r.createdAt || r.date || Date.now()).toLocaleTimeString('en-US', {
+      timeZone: 'Africa/Lagos',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const methodLabel = r.method === 'QR_SELF' ? 'Self QR' : 'Usher Marked';
+
+    return {
+      'S/N': idx + 1,
+      'Full Name': fullName,
+      Fellowship: fellowshipLabel,
+      Role: roleLabel,
+      Status: statusLabel,
+      Service: serviceName,
+      'Time Arrived (WAT)': timeArrived,
+      'Check-In Method': methodLabel,
+    };
+  }
+
+  function handleDownloadExcel(cohortTitle: string, cohortRecords: any[]) {
+    if (!cohortRecords || cohortRecords.length === 0) {
+      setToast({
+        type: 'error',
+        title: 'No Records',
+        message: `No attendees found for ${cohortTitle}.`,
+      });
+      return;
+    }
+
+    const rows = cohortRecords.map((r, idx) => formatAttendanceExportRow(r, idx));
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, cohortTitle.slice(0, 31));
+
+    const cleanLabel = exportLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanCohort = cohortTitle.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `RCCG_${cleanLabel}_${cleanCohort}.xlsx`;
+    XLSX.writeFile(workbook, filename);
+
+    setToast({
+      type: 'success',
+      title: 'Excel Downloaded',
+      message: `Exported ${rows.length} unique ${cohortTitle} records to Excel.`,
+    });
+  }
+
+  function handleDownloadWord(cohortTitle: string, cohortRecords: any[]) {
+    if (!cohortRecords || cohortRecords.length === 0) {
+      setToast({
+        type: 'error',
+        title: 'No Records',
+        message: `No attendees found for ${cohortTitle}.`,
+      });
+      return;
+    }
+
+    const rows = cohortRecords.map((r, idx) => formatAttendanceExportRow(r, idx));
+    const esc = (s: any) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const tableRowsHtml = rows
+      .map(
+        (row) => `
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:center;">${row['S/N']}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;font-weight:bold;">${esc(row['Full Name'])}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;">${esc(row['Fellowship'])}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;">${esc(row['Role'])}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;">${esc(row['Status'])}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;">${esc(row['Time Arrived (WAT)'])}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px 8px;">${esc(row['Check-In Method'])}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="utf-8"><title>${esc(cohortTitle)} Attendance</title></head>
+      <body style="font-family:Calibri,Arial,sans-serif;color:#0f172a;">
+        <h2 style="margin-bottom:4px;">RCCG Jesus Covenant Zone — ${esc(cohortTitle)}</h2>
+        <p style="margin-top:0;color:#475569;font-size:12px;">Report: ${esc(exportLabel.replace(/_/g, ' '))} &bull; Total Present: <strong>${rows.length}</strong></p>
+        <table style="border-collapse:collapse;width:100%;font-size:12px;">
+          <thead>
+            <tr style="background-color:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;">S/N</th>
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">Full Name</th>
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">Fellowship</th>
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">Role</th>
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">Status</th>
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">Time Arrived (WAT)</th>
+              <th style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">Method</th>
+            </tr>
+          </thead>
+          <tbody>${tableRowsHtml}</tbody>
+        </table>
+      </body>
+      </html>
+    `;
+
+    const cleanLabel = exportLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanCohort = cohortTitle.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `RCCG_${cleanLabel}_${cleanCohort}.doc`;
+
+    const blob = new Blob(['\uFEFF', html], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setToast({
+      type: 'success',
+      title: 'Word Document Downloaded',
+      message: `Exported ${rows.length} unique ${cohortTitle} records to Word.`,
+    });
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col relative overflow-hidden">
       <AmbientBackground />
@@ -440,28 +712,72 @@ export default function UsherHelpDesk() {
         />
       )}
 
-      {/* Single Excel Export Modal (The 5 Attendance Sheets) */}
-      <ExportExcelModal
-        isOpen={showExportModal}
-        onClose={() => setShowExportModal(false)}
-        records={recordsToExport}
-        timeframeLabel={exportLabel}
-        dateISO={exportSource === 'HISTORY' ? historyDate : undefined}
-        onSuccessToast={(msg) =>
-          setToast({
-            type: 'success',
-            title: 'Spreadsheet Exported',
-            message: msg,
-          })
-        }
-        onErrorToast={(msg) =>
-          setToast({
-            type: 'error',
-            title: 'Export Failed',
-            message: msg,
-          })
-        }
-      />
+      {/* 5 Duplicate-Free Attendance Downloads Modal (Excel & Word) */}
+      {showExportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900">Download Attendance Reports</h3>
+                  <p className="text-xs text-slate-500 font-medium truncate">
+                    {exportLabel.replace(/_/g, ' ')} &bull; Duplicate-free Excel &amp; Word
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                aria-label="Close export modal"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {exportCohorts.map((cohort) => (
+                <div
+                  key={cohort.key}
+                  className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-900">{cohort.title}</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${cohort.badgeColor}`}>
+                        {cohort.records.length}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{cohort.desc}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadExcel(cohort.title, cohort.records)}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all duration-100 active:scale-[0.97] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                      <span>Excel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadWord(cohort.title, cohort.records)}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all duration-100 active:scale-[0.97] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>Word</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Top Header - DOOR & NAVBAR COUNT REMOVED, HISTORY ICON ADDED */}
       <header className="border-b border-slate-200/80 bg-white/95 backdrop-blur-md sticky top-0 z-40 px-4 py-3 shadow-xs">
@@ -473,10 +789,10 @@ export default function UsherHelpDesk() {
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-1.5 leading-tight">
                 <Shield className="w-4 h-4 text-blue-600 shrink-0" />
-                <span className="truncate">RCCG Youth Usher Desk</span>
+                <span className="truncate">RCCG Usher Desk</span>
               </h1>
               <p className="text-xs text-slate-500 font-medium mt-0.5 truncate">
-                Youth Check-In &amp; Attendance Roster
+                Congregation Check-In &amp; Attendance Roster
               </p>
             </div>
           </div>
@@ -694,6 +1010,42 @@ export default function UsherHelpDesk() {
                   )}
                 </div>
 
+                {/* Congregation Filter Pills: All | Youth | Men | Women | Workers */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {(
+                    [
+                      { key: 'ALL', label: 'All', count: rosterCounts.ALL },
+                      { key: 'YOUTH', label: 'Youth', count: rosterCounts.YOUTH },
+                      { key: 'MENS', label: 'Men', count: rosterCounts.MENS },
+                      { key: 'WOMENS', label: 'Women', count: rosterCounts.WOMENS },
+                      { key: 'WORKERS', label: 'Workers', count: rosterCounts.WORKERS },
+                    ] as const
+                  ).map((pill) => {
+                    const active = cohortFilter === pill.key;
+                    return (
+                      <button
+                        key={pill.key}
+                        type="button"
+                        onClick={() => setCohortFilter(pill.key)}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold border transition-all duration-100 active:scale-[0.97] flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
+                        }`}
+                      >
+                        <span>{pill.label}</span>
+                        <span
+                          className={`text-[11px] px-1.5 py-0.2 rounded-full ${
+                            active ? 'bg-blue-500 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {pill.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 {/* Sub-header counter */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs px-1 text-slate-500">
                   <span>
@@ -709,19 +1061,8 @@ export default function UsherHelpDesk() {
                   <div className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-3xl p-8 text-center space-y-3">
                     <Users className="w-8 h-8 text-slate-300 mx-auto" />
                     <p className="text-xs sm:text-sm text-slate-600">
-                      No member found matching &quot;<strong className="text-slate-900">{searchQuery}</strong>&quot;.
+                      No member found{searchQuery ? ` matching "${searchQuery}"` : ' in this group'}.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewFirstName(searchQuery);
-                        setShowAddPersonModal(true);
-                      }}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all duration-100 active:scale-[0.97] cursor-pointer"
-                    >
-                      <UserPlus className="w-4 h-4" />
-                      <span>Add &quot;{searchQuery}&quot; to Database</span>
-                    </button>
                   </div>
                 )}
 
@@ -730,7 +1071,7 @@ export default function UsherHelpDesk() {
                   {filteredRoster.map((person) => {
                     const isCheckingIn = checkingInId === person.id;
                     const isCheckedIn = person.isCheckedIn;
-                    const roleBadge = formatRoleBadge(person);
+                    const fellowshipBadge = getFellowshipBadge(person.fellowship);
 
                     return (
                       <div
@@ -738,21 +1079,35 @@ export default function UsherHelpDesk() {
                         className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs hover:border-slate-300 transition-colors"
                       >
                         <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex items-center gap-2 flex-wrap min-w-0">
-                            <span className="text-sm font-bold text-slate-900 truncate max-w-full">
+                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                            <span className="text-sm font-bold text-slate-900 truncate max-w-full mr-0.5">
                               {person.firstName} {person.lastName}
                             </span>
 
-                            {/* Demographic Role Tag */}
+                            {/* Fellowship Badge */}
                             <span
-                              className={`text-xs px-2.5 py-0.5 rounded-full font-bold border shrink-0 ${roleBadge.color}`}
+                              className={`text-[11px] px-2 py-0.5 rounded-full font-bold border shrink-0 ${fellowshipBadge.color}`}
                             >
-                              {roleBadge.label}
+                              {fellowshipBadge.label}
                             </span>
+
+                            {/* Worker Badge */}
+                            {person.isWorker && (
+                              <span className="text-[11px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-bold shrink-0">
+                                Worker
+                              </span>
+                            )}
+
+                            {/* PICZ Badge */}
+                            {person.isPicz && (
+                              <span className="text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-bold shrink-0">
+                                PICZ
+                              </span>
+                            )}
 
                             {/* First-Timer Indicator */}
                             {person.status === 'FIRST_TIMER' && (
-                              <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 shrink-0">
+                              <span className="text-[11px] bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 shrink-0">
                                 <Sparkles className="w-3 h-3" />
                                 <span>1st Timer</span>
                               </span>
@@ -801,12 +1156,19 @@ export default function UsherHelpDesk() {
                           ) : (
                             <button
                               type="button"
-                              disabled={isCheckingIn}
+                              disabled={isCheckingIn || !isLiveNow || !activeService}
                               onClick={() => handleUsherCheckIn(person)}
-                              className="min-h-[44px] px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-all duration-100 active:scale-[0.97] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 flex-1 sm:flex-initial"
+                              title={!isLiveNow || !activeService ? 'Attendance marking is locked during off-hours' : 'Mark Present'}
+                              className="min-h-[44px] px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-all duration-100 active:scale-[0.97] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex-1 sm:flex-initial"
                             >
                               <CheckCircle2 className="w-4 h-4 shrink-0" />
-                              <span>{isCheckingIn ? 'Marking...' : 'Mark Present'}</span>
+                              <span>
+                                {!isLiveNow || !activeService
+                                  ? 'Locked (Off-Hours)'
+                                  : isCheckingIn
+                                  ? 'Marking...'
+                                  : 'Mark Present'}
+                              </span>
                             </button>
                           )}
                         </div>
@@ -922,15 +1284,29 @@ export default function UsherHelpDesk() {
                         </div>
                       </div>
 
-                      {/* Youth Breakdown Pills */}
+                      {/* Congregation Breakdown Pills */}
                       {hasRecords ? (
                         <div className="flex flex-wrap gap-2 text-xs">
-                          {svc.membersCount > 0 && (
+                          {svc.youthCount > 0 && (
                             <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-1 rounded-lg font-medium">
-                              Youth Members: <strong>{svc.membersCount}</strong>
+                              Youth: <strong>{svc.youthCount}</strong>
                             </span>
                           )}
-
+                          {svc.mensCount > 0 && (
+                            <span className="bg-indigo-50 text-indigo-800 border border-indigo-200 px-2.5 py-1 rounded-lg font-medium">
+                              Men: <strong>{svc.mensCount}</strong>
+                            </span>
+                          )}
+                          {svc.womensCount > 0 && (
+                            <span className="bg-rose-50 text-rose-800 border border-rose-200 px-2.5 py-1 rounded-lg font-medium">
+                              Women: <strong>{svc.womensCount}</strong>
+                            </span>
+                          )}
+                          {svc.workersCount > 0 && (
+                            <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg font-medium">
+                              Workers: <strong>{svc.workersCount}</strong>
+                            </span>
+                          )}
                           {svc.firstTimersCount > 0 && (
                             <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg font-medium flex items-center gap-1">
                               <Sparkles className="w-3 h-3" />
@@ -1318,14 +1694,14 @@ export default function UsherHelpDesk() {
           </div>
         )}
 
-        {/* MODAL 2: ADD NEW YOUTH (MEMBER OR FIRST-TIMER) */}
+        {/* MODAL 2: ADD NEW PERSON (MEMBER OR FIRST-TIMER) */}
         {showAddPersonModal && (
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
             <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-xl animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <UserPlus className="w-4 h-4 text-blue-600" />
-                  <span>Add Youth to Roster</span>
+                  <span>Add Person to Roster</span>
                 </h3>
                 <button
                   type="button"
@@ -1364,7 +1740,7 @@ export default function UsherHelpDesk() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-slate-700 font-bold">Phone Number</label>
-                    <span className="text-xs text-slate-400 font-normal">Optional</span>
+                    <span className="text-xs text-slate-400 font-normal">Optional (11 digits if entered)</span>
                   </div>
                   <input
                     type="tel"
@@ -1377,12 +1753,64 @@ export default function UsherHelpDesk() {
                   />
                 </div>
 
+                {/* Fellowship Selector */}
+                <div>
+                  <label className="text-slate-700 font-bold block mb-1.5">Fellowship</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { value: Fellowship.YOUTH, label: 'Youth' },
+                        { value: Fellowship.MENS, label: "Men's Fellowship" },
+                        { value: Fellowship.WOMENS, label: "Women's Fellowship" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = newFellowship === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setNewFellowship(opt.value)}
+                          className={`min-h-[44px] px-2 py-1.5 rounded-xl text-[11px] font-bold border transition-all duration-100 active:scale-[0.97] cursor-pointer text-center leading-tight ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Worker Toggle (Members only - First-Timers cannot be Church Workers) */}
+                {newStatus !== PersonStatus.FIRST_TIMER && (
+                  <div className="flex items-center gap-2 min-h-[44px] pt-0.5">
+                    <input
+                      type="checkbox"
+                      id="isWorkerToggle"
+                      checked={newIsWorker}
+                      onChange={(e) => setNewIsWorker(e.target.checked)}
+                      className="w-5 h-5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer shrink-0"
+                    />
+                    <label htmlFor="isWorkerToggle" className="text-slate-700 font-semibold cursor-pointer">
+                      Church Worker
+                    </label>
+                  </div>
+                )}
+
                 {/* Member vs First-Timer */}
                 <div>
                   <CustomDropdown
                     label="Status"
                     value={newStatus}
-                    onChange={(val) => setNewStatus(val as PersonStatus)}
+                    onChange={(val) => {
+                      const nextStatus = val as PersonStatus;
+                      setNewStatus(nextStatus);
+                      if (nextStatus === PersonStatus.FIRST_TIMER) {
+                        setNewIsWorker(false);
+                      }
+                    }}
                     options={statusOptions}
                   />
                 </div>
@@ -1419,7 +1847,7 @@ export default function UsherHelpDesk() {
                     disabled={submittingNewPerson}
                     className="flex-1 min-h-[44px] py-2 text-xs text-white bg-blue-600 hover:bg-blue-700 rounded-xl font-bold shadow-xs transition-all duration-100 active:scale-[0.97] cursor-pointer"
                   >
-                    {submittingNewPerson ? 'Saving...' : 'Save to DB'}
+                    {submittingNewPerson ? 'Saving...' : 'Save'}
                   </button>
                 </div>
               </form>

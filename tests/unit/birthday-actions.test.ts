@@ -13,7 +13,6 @@ import {
   getBirthdayDashboardAction,
   triggerBirthdayCronAction,
   dispatchManualBirthdayAlertAction,
-  updateFlyerStatusAction,
 } from '@/app/actions/birthdays';
 
 describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
@@ -22,7 +21,7 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
   });
 
   describe('1. getBirthdayDashboardAction', () => {
-    it('returns structured metrics, celebrants, and recent audit logs', async () => {
+    it('returns structured metrics and celebrants across all 12 months', async () => {
       mockPrisma.church.findFirst.mockResolvedValue({ id: 'church-1', name: 'RCCG Test Zone' });
       mockPrisma.person.findMany.mockResolvedValue([
         {
@@ -33,26 +32,15 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
           phoneLast4: '6789',
           category: 'YOUTH',
           subCategory: 'MEDIA_UNIT',
-          photoUrl: 'https://photo.com/bukola.jpg',
+          fellowship: 'YOUTH',
+          isWorker: true,
+          isPicz: false,
           birthDay: 14,
           birthMonth: 11,
           dateOfBirth: null,
           birthdayLogs: [],
         },
       ]);
-      mockPrisma.birthdayReminderLog.findMany.mockResolvedValue([
-        {
-          id: 'log-1',
-          personId: 'p-1',
-          year: 2026,
-          type: 'GRAPHICS_T_MINUS_1',
-          status: 'SENT',
-          flyerUrl: null,
-          sentAt: new Date('2026-11-13T07:00:00Z'),
-          person: { firstName: 'Bukola', lastName: 'Saraki', subCategory: 'MEDIA_UNIT' },
-        },
-      ]);
-      mockPrisma.birthdayReminderLog.count.mockResolvedValue(1);
 
       const result = await getBirthdayDashboardAction();
 
@@ -60,10 +48,12 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
       expect(result.metrics).toBeDefined();
       expect(result.celebrants.length).toBe(1);
       expect(result.celebrants[0]?.fullName).toBe('Bukola Saraki');
+      expect(result.celebrants[0]?.fellowship).toBe('YOUTH');
+      expect(result.celebrants[0]?.isWorker).toBe(true);
+      expect(result.celebrants[0]?.birthMonth).toBe(11);
+      expect(result.celebrants[0]?.birthDay).toBe(14);
       expect(result.celebrants[0]?.deterministicGreeting).toBeDefined();
       expect(result.celebrants[0]?.waMeGreetingUrl).toContain('wa.me');
-      expect(result.recentLogs.length).toBe(1);
-      expect(result.recentLogs[0]?.type).toBe('GRAPHICS_T_MINUS_1');
     });
 
     it('filters celebrants by search query', async () => {
@@ -122,7 +112,7 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
   });
 
   describe('3. dispatchManualBirthdayAlertAction', () => {
-    it('dispatches manual T-1 Media Alert to Telegram and upserts BirthdayReminderLog', async () => {
+    it('dispatches manual DAY_OF_CELEBRATION log and upserts BirthdayReminderLog', async () => {
       mockPrisma.person.findUnique.mockResolvedValue({
         id: 'p-1',
         firstName: 'Daniel',
@@ -131,13 +121,12 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
         subCategory: 'USHERING',
         birthMonth: 8,
         birthDay: 22,
-        photoUrl: 'https://example.com/photo.jpg',
       });
       mockPrisma.birthdayReminderLog.upsert.mockResolvedValue({ id: 'log-upserted' });
 
       const res = await dispatchManualBirthdayAlertAction({
         personId: 'p-1',
-        type: 'T_MINUS_1_MEDIA',
+        type: 'DAY_OF_CELEBRATION',
       });
 
       expect(res.success).toBe(true);
@@ -146,7 +135,7 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
           where: expect.objectContaining({
             personId_year_type: expect.objectContaining({
               personId: 'p-1',
-              type: 'GRAPHICS_T_MINUS_1',
+              type: 'DAY_OF_CELEBRATION',
             }),
           }),
         })
@@ -174,29 +163,6 @@ describe('Birthday Server Actions (app/actions/birthdays.ts)', () => {
 
       expect(res.success).toBe(true);
       expect(res.waMeUrl).toBeDefined();
-    });
-  });
-
-  describe('4. updateFlyerStatusAction', () => {
-    it('updates flyer status and link in BirthdayReminderLog', async () => {
-      mockPrisma.birthdayReminderLog.upsert.mockResolvedValue({ id: 'log-updated' });
-
-      const res = await updateFlyerStatusAction({
-        personId: 'p-1',
-        status: 'FLYER_READY',
-        flyerUrl: 'https://drive.google.com/flyer-ready.png',
-      });
-
-      expect(res.success).toBe(true);
-      expect(res.message).toContain('FLYER_READY');
-      expect(mockPrisma.birthdayReminderLog.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          update: expect.objectContaining({
-            status: 'FLYER_READY',
-            flyerUrl: 'https://drive.google.com/flyer-ready.png',
-          }),
-        })
-      );
     });
   });
 });
