@@ -220,14 +220,7 @@ export async function requireStaffSession(
     let cookieStore: Awaited<ReturnType<typeof cookies>>;
     try {
       cookieStore = await cookies();
-    } catch (err) {
-      if (
-        process.env.NODE_ENV === 'test' &&
-        err instanceof Error &&
-        err.message.includes('outside a request scope')
-      ) {
-        return { authorized: true, role: allowedRoles[0] };
-      }
+    } catch {
       return { authorized: false, error: 'Session verification failed.' };
     }
 

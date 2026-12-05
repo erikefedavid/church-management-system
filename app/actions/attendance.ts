@@ -319,7 +319,7 @@ export async function registerAttendance({
           error: 'No church service is currently in session. Please check in during service hours.',
         };
       }
-    } else if (process.env.NODE_ENV !== 'test') {
+    } else {
       const activeResult = await getActiveChurchService(church.id, new Date());
       const allowedIds = new Set<string>([
         ...(activeResult.activeService ? [activeResult.activeService.id] : []),
