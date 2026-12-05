@@ -855,7 +855,7 @@ export default function UsherHelpDesk() {
       </header>
 
       {/* Main Body */}
-      <main className="flex-1 max-w-2xl w-full mx-auto p-4 space-y-4 relative z-10">
+      <main className="flex-1 max-w-2xl w-full mx-auto p-4 space-y-4">
         {/* Service in Session / Just Finished Alert Banner */}
         {isLiveNow && activeService && (
           <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-3.5 flex items-start sm:items-center gap-2.5 text-xs">
@@ -1696,7 +1696,7 @@ export default function UsherHelpDesk() {
 
         {/* MODAL 2: ADD NEW PERSON (MEMBER OR FIRST-TIMER) */}
         {showAddPersonModal && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[100] flex items-center justify-center p-4">
             <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-xl animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
