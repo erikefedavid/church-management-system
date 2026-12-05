@@ -9,6 +9,7 @@ interface KeypadLookupProps {
   digits: string;
   onDigitsChange: (digits: string) => void;
   onSearch: (digits: string) => void;
+  onFirstTimer?: () => void;
   isLoading: boolean;
 }
 
@@ -16,6 +17,7 @@ const KeypadLookup = React.memo(function KeypadLookup({
   digits,
   onDigitsChange,
   onSearch,
+  onFirstTimer,
   isLoading,
 }: KeypadLookupProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,6 +158,19 @@ const KeypadLookup = React.memo(function KeypadLookup({
         <span>{digits.length === 4 ? 'Confirm & Check In' : 'Enter 4 Digits to Check In'}</span>
         <ArrowRight className="w-4 h-4" />
       </motion.button>
+
+      {onFirstTimer && (
+        <div className="pt-1 border-t border-slate-100 text-center">
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={onFirstTimer}
+            className="min-h-[44px] px-3 text-xs font-bold text-blue-700 hover:text-blue-900 hover:underline transition-colors cursor-pointer"
+          >
+            First time visiting? Register here →
+          </button>
+        </div>
+      )}
     </motion.div>
   );
 });

@@ -139,7 +139,94 @@ export default function MemberCheckInPortal() {
     []
   );
 
-  // 1. Initial Load: Service schedule, clean storage check & instant pass redirect
+  // 1. Geolocation Request & Sanctuary Verification (declared before initial load effect)
+  const requestLocation = useCallback(async (): Promise<boolean> => {
+    setGeoChecking(true);
+    setGeoErrorType(null);
+
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      setGeoChecking(false);
+      setGeoAllowed(false);
+      setGeoErrorType('POSITION_UNAVAILABLE');
+      return false;
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+
+      const finishWithCoords = (pos: GeolocationPosition) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(hardTimer);
+
+        const coords = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        };
+        userLocationRef.current = coords;
+        setUserLocation(coords);
+
+        const allowed = evaluateGeofence(coords, churchRef.current || church);
+        setGeoChecking(false);
+        resolve(allowed);
+      };
+
+      const finishWithError = (type: 'PERMISSION_DENIED' | 'TIMEOUT' | 'POSITION_UNAVAILABLE') => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(hardTimer);
+        setGeoChecking(false);
+        setGeoAllowed(false);
+        setGeoErrorType(type);
+        resolve(false);
+      };
+
+      // Hard safety timeout in case browser geolocation prompt/service stalls
+      const hardTimer = window.setTimeout(() => {
+        finishWithError('TIMEOUT');
+      }, 11500);
+
+      navigator.geolocation.getCurrentPosition(
+        finishWithCoords,
+        (error) => {
+          if (error.code === error.PERMISSION_DENIED) {
+            finishWithError('PERMISSION_DENIED');
+            return;
+          }
+          // Retry with network/Wi-Fi accuracy indoors if high-accuracy GPS timed out
+          if (error.code === error.TIMEOUT) {
+            navigator.geolocation.getCurrentPosition(
+              finishWithCoords,
+              (fallbackErr) => {
+                if (fallbackErr.code === fallbackErr.PERMISSION_DENIED) {
+                  finishWithError('PERMISSION_DENIED');
+                } else if (fallbackErr.code === fallbackErr.TIMEOUT) {
+                  finishWithError('TIMEOUT');
+                } else {
+                  finishWithError('POSITION_UNAVAILABLE');
+                }
+              },
+              {
+                enableHighAccuracy: false,
+                timeout: 4000,
+                maximumAge: 60000,
+              }
+            );
+            return;
+          }
+          finishWithError('POSITION_UNAVAILABLE');
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 6500,
+          maximumAge: 60000,
+        }
+      );
+    });
+  }, [church, evaluateGeofence]);
+
+  // 2. Initial Load: Service schedule, clean storage check & instant pass redirect
   useEffect(() => {
     let hasTodayCompletedSlip = false;
     let completedSlipServiceId: string | null = null;
@@ -255,95 +342,6 @@ export default function MemberCheckInPortal() {
     return () => window.clearInterval(servicePoll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // 2. Geolocation Request & Sanctuary Verification (runs in parallel with DB load)
-  const requestLocation = useCallback(async (): Promise<boolean> => {
-    setGeoChecking(true);
-    setGeoErrorType(null);
-
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      setGeoChecking(false);
-      setGeoAllowed(false);
-      setGeoErrorType('POSITION_UNAVAILABLE');
-      return false;
-    }
-
-    return new Promise((resolve) => {
-      let settled = false;
-
-      const finishWithCoords = (pos: GeolocationPosition) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(hardTimer);
-
-        const coords = {
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        };
-        userLocationRef.current = coords;
-        setUserLocation(coords);
-
-        const allowed = evaluateGeofence(coords, churchRef.current || church);
-        setGeoChecking(false);
-        resolve(allowed);
-      };
-
-      const finishWithError = (type: 'PERMISSION_DENIED' | 'TIMEOUT' | 'POSITION_UNAVAILABLE') => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(hardTimer);
-        setGeoChecking(false);
-        setGeoAllowed(false);
-        setGeoErrorType(type);
-        resolve(false);
-      };
-
-      // Hard safety timeout in case browser geolocation prompt/service stalls
-      const hardTimer = window.setTimeout(() => {
-        finishWithError('TIMEOUT');
-      }, 11500);
-
-      navigator.geolocation.getCurrentPosition(
-        finishWithCoords,
-        (error) => {
-          if (error.code === error.PERMISSION_DENIED) {
-            finishWithError('PERMISSION_DENIED');
-            return;
-          }
-          // Retry with network/Wi-Fi accuracy indoors if high-accuracy GPS timed out
-          if (error.code === error.TIMEOUT) {
-            navigator.geolocation.getCurrentPosition(
-              finishWithCoords,
-              (fallbackErr) => {
-                if (fallbackErr.code === fallbackErr.PERMISSION_DENIED) {
-                  finishWithError('PERMISSION_DENIED');
-                } else if (fallbackErr.code === fallbackErr.TIMEOUT) {
-                  finishWithError('TIMEOUT');
-                } else {
-                  finishWithError('POSITION_UNAVAILABLE');
-                }
-              },
-              {
-                enableHighAccuracy: false,
-                timeout: 4000,
-                maximumAge: 60000,
-              }
-            );
-            return;
-          }
-          finishWithError('POSITION_UNAVAILABLE');
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 6500,
-          maximumAge: 60000,
-        }
-      );
-    });
-  }, [church, evaluateGeofence]);
-
-  // Location is triggered inside Initial Load when no active pass exists for today's service
 
   // 3. Complete check-in logic
   const executeCheckIn = useCallback(
@@ -497,13 +495,8 @@ export default function MemberCheckInPortal() {
         if (res.count === 0) {
           // No member found -> Open First Timer registration form
           setStep('FIRST_TIMER_FORM');
-        } else if (res.count === 1 && res.members[0]) {
-          // Exact 1 match -> Check in immediately
-          const m = res.members[0];
-          const fullName = `${m.firstName} ${m.lastName || ''}`.trim();
-          await executeCheckIn(m.id, fullName, m.phoneLast4 || enteredDigits, m.category, 'LOOKUP_4DIGIT');
         } else {
-          // Multiple matches -> Open Collision Choice Disambiguation
+          // 1 or more matches -> Confirm identity before checking in (prevents first-timers matching another member)
           setMatchedMembers(res.members);
           setStep('COLLISION_CHOICE');
         }
@@ -802,6 +795,7 @@ export default function MemberCheckInPortal() {
                 digits={digits}
                 onDigitsChange={setDigits}
                 onSearch={handleSearchDigits}
+                onFirstTimer={() => setStep('FIRST_TIMER_FORM')}
                 isLoading={isActionLoading}
               />
             ) : step === 'COLLISION_CHOICE' ? (
@@ -810,6 +804,7 @@ export default function MemberCheckInPortal() {
                 members={matchedMembers}
                 isSubmitting={isActionLoading}
                 onSelectMember={handleCollisionSelect}
+                onFirstTimer={() => setStep('FIRST_TIMER_FORM')}
                 onBack={handleResetFlow}
               />
             ) : step === 'FIRST_TIMER_FORM' ? (

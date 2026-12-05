@@ -80,7 +80,6 @@ function TypedHeadline() {
 
   useEffect(() => {
     if (shouldReduceMotion) {
-      setCharCount(HERO_HEADLINE.length);
       return;
     }
 
@@ -96,7 +95,8 @@ function TypedHeadline() {
     return () => window.clearInterval(interval);
   }, [shouldReduceMotion]);
 
-  const isDone = charCount >= HERO_HEADLINE.length;
+  const effectiveCharCount = shouldReduceMotion ? HERO_HEADLINE.length : charCount;
+  const isDone = effectiveCharCount >= HERO_HEADLINE.length;
 
   return (
     <span className="relative inline-block">
@@ -104,7 +104,7 @@ function TypedHeadline() {
         {HERO_HEADLINE}
       </span>
       <span aria-hidden="true" className="absolute inset-0">
-        {HERO_HEADLINE.slice(0, charCount)}
+        {HERO_HEADLINE.slice(0, effectiveCharCount)}
         <span
           className="inline-block w-[2.5px] h-[0.86em] bg-blue-400 align-middle ml-1 transition-opacity duration-200"
           style={{ opacity: isDone ? 0 : 1 }}
@@ -128,7 +128,6 @@ function AnimatedDigit({
 
   useEffect(() => {
     if (shouldReduceMotion) {
-      setDisplay(target);
       return;
     }
 
@@ -142,9 +141,11 @@ function AnimatedDigit({
     return () => controls.stop();
   }, [target, delay, shouldReduceMotion]);
 
+  const effectiveDisplay = shouldReduceMotion ? target : display;
+
   return (
     <span className="tabular-nums">
-      {display}
+      {effectiveDisplay}
       {suffix}
     </span>
   );

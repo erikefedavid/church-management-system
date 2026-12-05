@@ -148,7 +148,10 @@ export default function FollowUpDashboardPage() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('tab') === 'birthdays') {
-      setActiveTab('birthdays');
+      const timer = window.setTimeout(() => {
+        setActiveTab('birthdays');
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, []);
 
@@ -249,7 +252,10 @@ export default function FollowUpDashboardPage() {
   // Lazy-load birthdays when Birthdays tab is active
   useEffect(() => {
     if (activeTab === 'birthdays' && !birthdaysLoaded && !birthdaysLoading) {
-      loadBirthdays();
+      const timer = window.setTimeout(() => {
+        void loadBirthdays();
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, [activeTab, birthdaysLoaded, birthdaysLoading, loadBirthdays]);
 

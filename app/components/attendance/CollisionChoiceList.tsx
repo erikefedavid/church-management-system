@@ -21,6 +21,7 @@ interface CollisionChoiceListProps {
   members: CollisionMember[];
   isSubmitting: boolean;
   onSelectMember: (member: CollisionMember) => void;
+  onFirstTimer?: () => void;
   onBack: () => void;
 }
 
@@ -29,6 +30,7 @@ export default function CollisionChoiceList({
   members,
   isSubmitting,
   onSelectMember,
+  onFirstTimer,
   onBack,
 }: CollisionChoiceListProps) {
   return (
@@ -42,14 +44,16 @@ export default function CollisionChoiceList({
       <div className="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
           <h2 className="text-base font-extrabold text-slate-950">
-            Select Your Name
+            {members.length === 1 ? 'Confirm Your Name' : 'Select Your Name'}
           </h2>
           <p className="text-xs text-slate-700 font-medium">
-            Multiple members found ending in &ldquo;{digits}&rdquo;
+            {members.length === 1
+              ? `1 profile found ending in “${digits}”`
+              : `Multiple members found ending in “${digits}”`}
           </p>
         </div>
         <span className="text-xs font-bold px-2 py-1 bg-blue-50 border border-blue-200 text-blue-950 rounded-full">
-          {members.length} matches
+          {members.length} {members.length === 1 ? 'match' : 'matches'}
         </span>
       </div>
 
@@ -95,6 +99,18 @@ export default function CollisionChoiceList({
           );
         })}
       </div>
+
+      {onFirstTimer && (
+        <motion.button
+          type="button"
+          onClick={onFirstTimer}
+          disabled={isSubmitting}
+          className="w-full min-h-[44px] rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-bold text-amber-900 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          {...tactileTapProps}
+        >
+          <span>Not me — I&apos;m a First-Timer</span>
+        </motion.button>
+      )}
 
       <motion.button
         type="button"
