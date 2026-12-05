@@ -18,12 +18,15 @@ function getSessionSecret(): string {
 
 async function verifyRoleToken(token: string | undefined): Promise<StaffRole | null> {
   if (!token) return null;
-  const dotIndex = token.indexOf('.');
-  if (dotIndex === -1) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
 
-  const role = token.slice(0, dotIndex) as StaffRole;
-  const hexSig = token.slice(dotIndex + 1);
+  const [rolePart, expStr, hexSig] = parts;
+  const role = rolePart as StaffRole;
   if (!VALID_ROLES.includes(role)) return null;
+
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return null;
   if (!/^[0-9a-f]{64}$/i.test(hexSig)) return null;
 
   const sigBytes = new Uint8Array(hexSig.length / 2);
@@ -40,7 +43,8 @@ async function verifyRoleToken(token: string | undefined): Promise<StaffRole | n
     ['verify']
   );
 
-  const isValid = await crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(role));
+  const payload = `${role}.${expStr}`;
+  const isValid = await crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(payload));
   return isValid ? role : null;
 }
 
