@@ -41,6 +41,14 @@ async function checkPublicRateLimit(bucket: string, maxRequests: number, windowM
   }
 }
 
+export interface CheckedInPassInfo {
+  personId: string;
+  personName: string;
+  serviceId: string;
+  serviceName: string;
+  time: string;
+}
+
 export type ActiveServiceResponse =
   | {
       success: true;
@@ -64,6 +72,7 @@ export type ActiveServiceResponse =
       isFirstSunday?: boolean;
       isThirdSaturday?: boolean;
       sundayLabel?: string | null;
+      checkedInPass?: CheckedInPassInfo | null;
       error?: undefined;
     }
   | {
@@ -89,6 +98,62 @@ export async function getActiveServiceAction(overrideTime?: string): Promise<Act
 
       const serviceResult = await getActiveChurchService(church.id, new Date(), overrideTime);
 
+      // Check if this device already checked in today via HTTP-only rccg_device_pass cookie
+      let checkedInPass: CheckedInPassInfo | null = null;
+      try {
+        const cookieStore = await cookies();
+        const rawDeviceCookie = cookieStore.get('rccg_device_pass')?.value;
+        if (rawDeviceCookie) {
+          const parsedCookie = JSON.parse(rawDeviceCookie) as {
+            personId?: string;
+            serviceId?: string;
+            date?: string;
+          };
+          const todayWATString = getNigerianDateString();
+          if (
+            parsedCookie.date === todayWATString &&
+            parsedCookie.personId &&
+            parsedCookie.serviceId
+          ) {
+            const todayWAT = getNigerianDateMidnight();
+            const existingRecord = await prisma.attendanceRecord.findFirst({
+              where: {
+                personId: parsedCookie.personId,
+                serviceScheduleId: parsedCookie.serviceId,
+                date: todayWAT,
+              },
+              include: {
+                person: { select: { id: true, title: true, firstName: true, lastName: true } },
+                serviceSchedule: { select: { id: true, name: true } },
+              },
+            });
+
+            if (existingRecord) {
+              const nameParts = [
+                existingRecord.person.title,
+                existingRecord.person.firstName,
+                existingRecord.person.lastName,
+              ].filter(Boolean);
+              const exactTime = new Date(existingRecord.createdAt).toLocaleTimeString('en-US', {
+                timeZone: 'Africa/Lagos',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              });
+              checkedInPass = {
+                personId: existingRecord.person.id,
+                personName: nameParts.join(' '),
+                serviceId: existingRecord.serviceSchedule.id,
+                serviceName: existingRecord.serviceSchedule.name,
+                time: exactTime,
+              };
+            }
+          }
+        }
+      } catch {
+        // Ignore outside request scope or malformed cookie
+      }
+
       return {
         success: true,
         church: {
@@ -99,6 +164,7 @@ export async function getActiveServiceAction(overrideTime?: string): Promise<Act
           geofenceRadius: church.geofenceRadius,
         },
         ...serviceResult,
+        checkedInPass,
       };
     } catch (error) {
       console.warn(`Attempt ${attempt} to resolve active church service encountered:`, error);

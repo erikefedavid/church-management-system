@@ -43,6 +43,7 @@ import ManageServicesModal from '../components/ManageServicesModal';
 import ImportMembersModal from '../components/ImportMembersModal';
 import AmbientBackground from '../components/AmbientBackground';
 import { formatTimeRange12 } from '@/lib/service-resolver';
+import { exportFullCongregationWorkbook } from '@/lib/export-excel';
 
 export default function AdminScorecardDashboard() {
   const [authChecking, setAuthChecking] = useState(true);
@@ -704,6 +705,72 @@ export default function AdminScorecardDashboard() {
               </div>
 
               <div className="space-y-2">
+                {!selectedExportService && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const programsMap = new Map<string, { id: string; name: string; startTime?: string; endTime?: string; records: any[] }>();
+                      for (const svc of data?.servicesBreakdown || []) {
+                        programsMap.set(svc.id, {
+                          id: svc.id,
+                          name: svc.name,
+                          startTime: svc.startTime,
+                          endTime: svc.endTime,
+                          records: svc.records || [],
+                        });
+                      }
+                      for (const r of data?.recentAttendanceRecords || []) {
+                        const sid = r.serviceScheduleId || r.serviceSchedule?.id || 'other';
+                        const sname = r.serviceSchedule?.name || 'Church Service';
+                        if (!programsMap.has(sid)) {
+                          programsMap.set(sid, { id: sid, name: sname, records: [] });
+                        }
+                        programsMap.get(sid)!.records.push(r);
+                      }
+                      const res = exportFullCongregationWorkbook({
+                        programs: Array.from(programsMap.values()),
+                        allRecords: data?.recentAttendanceRecords || [],
+                        label: `${exportScopeLabel}_Full_Congregation`,
+                      });
+                      if (res.success) {
+                        setShowExportModal(false);
+                        setToast({
+                          type: 'success',
+                          title: 'Full Congregation Excel Downloaded',
+                          message: `Exported ${res.count} records across all programs with exact WAT arrival times.`,
+                        });
+                      } else {
+                        setToast({
+                          type: 'error',
+                          title: 'No Records',
+                          message: res.error || 'No attendance records found to export.',
+                        });
+                      }
+                    }}
+                    className="w-full min-h-[56px] flex items-center justify-between p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 hover:border-emerald-400 hover:bg-emerald-50 transition-all text-left group cursor-pointer active:scale-[0.99]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2 rounded-xl bg-white text-emerald-700 shrink-0">
+                        <FileSpreadsheet className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-emerald-950">
+                          Full Congregation Excel (.xlsx)
+                        </div>
+                        <div className="text-[11px] text-emerald-800 font-medium truncate">
+                          Multi-sheet workbook across all programs today &amp; exact WAT times
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 ml-2">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full border bg-white text-emerald-800 border-emerald-200">
+                        {(data?.recentAttendanceRecords || []).length}
+                      </span>
+                      <Download className="w-4 h-4 text-emerald-700" />
+                    </div>
+                  </button>
+                )}
+
                 {downloadOptions.map((opt) => (
                   <button
                     key={opt.category}

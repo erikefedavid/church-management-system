@@ -272,30 +272,67 @@ export default function MemberCheckInPortal() {
           setSundayLabel(res.sundayLabel || null);
           setIsLiveNow(res.isLiveNow || false);
 
-          // If user already checked in for THIS active service today, show their attendance card
-          // immediately WITHOUT verifying location again!
+          // If backend cookie or localStorage confirms user already checked in for this service (or off-hours today),
+          // take them straight to their attendance pass (/welcome) ASAP!
+          const serverPass = res.checkedInPass || null;
           const existingLock = getDeviceAttendanceLock();
-          const alreadyCheckedInThisService =
+          const serverMatchesActive =
+            serverPass &&
+            (!res.activeService ||
+              serverPass.serviceId === res.activeService.id ||
+              res.activeService.name.toLowerCase().includes('workers'));
+          const localMatchesActive =
             res.activeService &&
             ((hasTodayCompletedSlip && completedSlipServiceId === res.activeService.id) ||
               (existingLock && existingLock.serviceId === res.activeService.id));
+          const localPassWhileClosed = !res.activeService && hasTodayCompletedSlip && completedSlipServiceId;
 
-          if (alreadyCheckedInThisService && res.activeService) {
-            const nameParam =
-              existingLock?.checkedInName ||
-              (() => {
-                try {
-                  const raw = localStorage.getItem('rccg_completed_checkin');
-                  return raw ? JSON.parse(raw)?.name : '';
-                } catch {
-                  return '';
-                }
-              })() ||
-              '';
+          if (serverMatchesActive || localMatchesActive || localPassWhileClosed) {
+            let localSlipName = '';
+            let localSlipService = '';
+            let localSlipTime = '';
+            try {
+              const raw = localStorage.getItem('rccg_completed_checkin');
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                localSlipName = parsed?.name || '';
+                localSlipService = parsed?.serviceName || '';
+                localSlipTime = parsed?.time || '';
+              }
+            } catch {
+              // ignore
+            }
+
+            const targetName = serverPass?.personName || existingLock?.checkedInName || localSlipName;
+            const targetServiceName =
+              serverPass?.serviceName || res.activeService?.name || localSlipService;
+            const targetServiceId =
+              serverPass?.serviceId || res.activeService?.id || completedSlipServiceId || '';
+            const targetTime = serverPass?.time || localSlipTime;
+
+            if (serverPass) {
+              try {
+                localStorage.setItem(
+                  'rccg_completed_checkin',
+                  JSON.stringify({
+                    date: getNigerianDateString(),
+                    personId: serverPass.personId,
+                    name: serverPass.personName,
+                    serviceId: serverPass.serviceId,
+                    serviceName: serverPass.serviceName,
+                    time: serverPass.time,
+                  })
+                );
+              } catch {
+                // ignore
+              }
+            }
+
             const qs = new URLSearchParams({
-              ...(nameParam ? { name: nameParam } : {}),
-              service: res.activeService.name,
-              serviceId: res.activeService.id,
+              ...(targetName ? { name: targetName } : {}),
+              ...(targetServiceName ? { service: targetServiceName } : {}),
+              ...(targetServiceId ? { serviceId: targetServiceId } : {}),
+              ...(targetTime ? { time: targetTime } : {}),
             }).toString();
             router.replace(`/welcome?${qs}`);
             return;

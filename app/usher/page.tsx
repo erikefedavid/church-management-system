@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Image from 'next/image';
 import {
   Shield,
@@ -40,6 +40,7 @@ import Toast from '../components/Toast';
 import CustomDropdown from '../components/CustomDropdown';
 import AmbientBackground from '../components/AmbientBackground';
 import { formatTimeRange12 } from '@/lib/service-resolver';
+import { exportFullCongregationWorkbook, exportSingleProgramExcel } from '@/lib/export-excel';
 
 interface RosterMember {
   id: string;
@@ -157,27 +158,66 @@ export default function UsherHelpDesk() {
     title?: string;
   } | null>(null);
 
-  // Initialize Usher Desk & Services with 20s live auto-sync
+  const lastActiveServiceIdRef = useRef<string | null>(null);
+
+  // Initialize Usher Desk & Services with 5s live auto-sync
   useEffect(() => {
     initUsherDesk();
   }, []);
 
   useEffect(() => {
     if (!selectedServiceId) return;
-    const interval = setInterval(async () => {
+
+    const syncLiveUsherDesk = async () => {
       const serviceRes = await usherGetServicesAction();
+      let effectiveServiceId = selectedServiceId;
+
       if (serviceRes.success) {
+        const nextActiveId = serviceRes.activeService?.id || null;
         setActiveService(serviceRes.activeService || null);
         setJustFinishedService(serviceRes.justFinishedService || null);
         setIsLiveNow(!!serviceRes.isLiveNow);
         setNigerianTimeFormatted(serviceRes.nigerianTimeFormatted || '');
         setNextUpcomingService(serviceRes.nextUpcomingService || null);
+        if (serviceRes.todayServices) {
+          setTodayServices(serviceRes.todayServices);
+        }
+
+        // Auto-switch selectedServiceId if the active service rolled over (e.g. Workers' Meeting -> First Service -> Sunday School)
+        // and the usher was tracking the previous active service
+        if (
+          nextActiveId &&
+          nextActiveId !== lastActiveServiceIdRef.current &&
+          (!lastActiveServiceIdRef.current || selectedServiceId === lastActiveServiceIdRef.current)
+        ) {
+          effectiveServiceId = nextActiveId;
+          setSelectedServiceId(nextActiveId);
+        }
+        lastActiveServiceIdRef.current = nextActiveId;
       }
-      loadRoster(selectedServiceId);
-      loadTodayAttendance(selectedServiceId);
+
+      loadRoster(effectiveServiceId);
+      loadTodayAttendance(effectiveServiceId);
       loadTodayServicesSummary();
-    }, 20000);
-    return () => clearInterval(interval);
+    };
+
+    const interval = setInterval(() => {
+      void syncLiveUsherDesk();
+    }, 5000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncLiveUsherDesk();
+      }
+    };
+    window.addEventListener('focus', syncLiveUsherDesk);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', syncLiveUsherDesk);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [selectedServiceId]);
 
   async function initUsherDesk() {
@@ -198,6 +238,7 @@ export default function UsherHelpDesk() {
         (serviceRes.isLiveNow && serviceRes.activeService?.id) ||
         serviceRes.activeServiceId ||
         (serviceRes.todayServices?.[0]?.id ?? serviceRes.services?.[0]?.id ?? '');
+      lastActiveServiceIdRef.current = serviceRes.activeService?.id || null;
       setSelectedServiceId(activeId);
 
       // Load roster, attendance for live service, and today's completed services summary
@@ -714,7 +755,7 @@ export default function UsherHelpDesk() {
 
       {/* 5 Duplicate-Free Attendance Downloads Modal (Excel & Word) */}
       {showExportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
           <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
@@ -1382,7 +1423,7 @@ export default function UsherHelpDesk() {
 
         {/* MODAL: SELECT TODAY'S SERVICE TO DOWNLOAD */}
         {showSelectServiceModal && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[100] flex items-center justify-center p-4">
             <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 max-w-lg w-full space-y-4 shadow-2xl animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div className="flex items-center gap-2 min-w-0">
@@ -1445,42 +1486,69 @@ export default function UsherHelpDesk() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedExportService({
+                          const res = exportSingleProgramExcel({
+                            programName: svc.name,
                             records: svc.records,
-                            label: svc.name.replace(/\s+/g, '_'),
                           });
-                          setExportSource('SERVICE');
-                          setShowSelectServiceModal(false);
-                          setShowExportModal(true);
+                          if (res.success) {
+                            setShowSelectServiceModal(false);
+                            setToast({
+                              type: 'success',
+                              title: 'Excel Downloaded',
+                              message: `Exported ${res.count} ${svc.name} records with exact arrival times.`,
+                            });
+                          } else {
+                            setToast({
+                              type: 'error',
+                              title: 'No Records',
+                              message: res.error || `No attendees recorded for ${svc.name} yet.`,
+                            });
+                          }
                         }}
                         className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all duration-100 active:scale-[0.97] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                       >
                         <Download className="w-4 h-4" />
-                        <span>Download</span>
+                        <span>Download .xlsx</span>
                       </button>
                     </div>
                   );
                 })}
 
-                {/* Option for Full Day Combined Attendance */}
-                <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-1">
+                {/* Option for Full Day Combined Congregation Excel Workbook */}
+                <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-1">
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <h4 className="text-sm font-bold text-blue-950">Full Today Attendance (All Services)</h4>
+                    <h4 className="text-sm font-bold text-blue-950">Full Congregation Excel (All Today&apos;s Programs)</h4>
                     <p className="text-xs text-blue-700">
-                      Combined roll call for all services held today ({allTodayRecords.length} total attendees)
+                      Multi-sheet .xlsx with Summary + every program today ({allTodayRecords.length} total check-ins, exact WAT time)
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      setExportSource('CURRENT');
-                      setShowSelectServiceModal(false);
-                      setShowExportModal(true);
+                      const res = exportFullCongregationWorkbook({
+                        programs: todayServicesSummary,
+                        allRecords: allTodayRecords,
+                        label: `${currentDay || 'Today'}_Full_Congregation`,
+                      });
+                      if (res.success) {
+                        setShowSelectServiceModal(false);
+                        setToast({
+                          type: 'success',
+                          title: 'Full Congregation Excel Downloaded',
+                          message: `Exported ${res.count} records across ${todayServicesSummary.length} program(s) to ${res.filename}.`,
+                        });
+                      } else {
+                        setToast({
+                          type: 'error',
+                          title: 'No Records',
+                          message: res.error || 'No attendance records found today yet.',
+                        });
+                      }
                     }}
                     className="min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all duration-100 active:scale-[0.97] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>Download All</span>
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>Download Full Excel</span>
                   </button>
                 </div>
               </div>
