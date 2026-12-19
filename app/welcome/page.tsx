@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { getActiveServiceAction } from '../actions/attendance';
 import { getNigerianDateString } from '@/lib/service-resolver';
-import { getDeviceAttendanceLock } from '@/lib/device-lock';
+import { clearDeviceAttendanceLock, getDeviceAttendanceLock } from '@/lib/device-lock';
 
 interface AttendanceSlip {
   personId: string;
@@ -155,42 +155,57 @@ export default function AttendanceProofPage() {
       return h * 60 + m;
     }
 
-    // Function to check if current service is ending soon or a new service has started
+    // Check if service ended or a new service started immediately after -> route back to home page (/)
     async function checkForNewService() {
       try {
         const res = await getActiveServiceAction();
         if (!res.success) return;
 
-        if (res.activeService) {
-          // If a new service is live that is DIFFERENT from the slip's service
-          if (currentSlip && res.activeService.id !== currentSlip.serviceId) {
-            setNextLiveService(res.activeService);
-            setEndingSoonBanner(null);
-            return;
+        // 1. Service is over (portal closed / off-hours) -> clear slip & return to home immediately
+        if (!res.isLiveNow || !res.activeService) {
+          try {
+            localStorage.removeItem('rccg_completed_checkin');
+            clearDeviceAttendanceLock();
+          } catch {
+            // ignore
           }
+          router.replace('/');
+          return;
+        }
 
-          setNextLiveService(null);
-
-          // Check if the current registered service is about to end (within 20 mins)
-          const nowMins = toMinutes(res.currentTimeString || '');
-          const endMins = toMinutes(res.activeService.endTime || '');
-          const minsRemaining = endMins - nowMins;
-
-          if (
-            nowMins >= 0 &&
-            endMins >= 0 &&
-            minsRemaining <= 20 &&
-            minsRemaining >= 0 &&
-            res.nextUpcomingService
-          ) {
-            setEndingSoonBanner({
-              currentEndTime: res.activeService.endTime,
-              nextServiceName: res.nextUpcomingService.name,
-              nextStartTime: res.nextUpcomingService.startTime,
-            });
-          } else {
-            setEndingSoonBanner(null);
+        // 2. Another service started immediately after the first -> clear old slip & return to home so they re-verify location
+        if (currentSlip && currentSlip.serviceId && res.activeService.id !== currentSlip.serviceId) {
+          try {
+            localStorage.removeItem('rccg_completed_checkin');
+            clearDeviceAttendanceLock();
+          } catch {
+            // ignore
           }
+          router.replace('/');
+          return;
+        }
+
+        setNextLiveService(null);
+
+        // Check if the current registered service is about to end (within 20 mins)
+        const nowMins = toMinutes(res.currentTimeString || '');
+        const endMins = toMinutes(res.activeService.endTime || '');
+        const minsRemaining = endMins - nowMins;
+
+        if (
+          nowMins >= 0 &&
+          endMins >= 0 &&
+          minsRemaining <= 20 &&
+          minsRemaining >= 0 &&
+          res.nextUpcomingService
+        ) {
+          setEndingSoonBanner({
+            currentEndTime: res.activeService.endTime,
+            nextServiceName: res.nextUpcomingService.name,
+            nextStartTime: res.nextUpcomingService.startTime,
+          });
+        } else {
+          setEndingSoonBanner(null);
         }
       } catch (err) {
         console.warn('Could not check active service status', err);
@@ -199,10 +214,10 @@ export default function AttendanceProofPage() {
 
     checkForNewService();
 
-    // Check every 20 seconds so it detects when the service is about to end or next service begins
-    const interval = setInterval(checkForNewService, 20000);
+    // Poll every 10 seconds so users are routed back immediately when service ends or next service starts
+    const interval = setInterval(checkForNewService, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [router]);
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col justify-between selection:bg-blue-600 selection:text-white">

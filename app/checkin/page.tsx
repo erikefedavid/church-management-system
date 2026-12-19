@@ -278,16 +278,15 @@ export default function MemberCheckInPortal() {
           const existingLock = getDeviceAttendanceLock();
           const serverMatchesActive =
             serverPass &&
-            (!res.activeService ||
-              serverPass.serviceId === res.activeService.id ||
+            res.activeService &&
+            (serverPass.serviceId === res.activeService.id ||
               res.activeService.name.toLowerCase().includes('workers'));
           const localMatchesActive =
             res.activeService &&
             ((hasTodayCompletedSlip && completedSlipServiceId === res.activeService.id) ||
               (existingLock && existingLock.serviceId === res.activeService.id));
-          const localPassWhileClosed = !res.activeService && hasTodayCompletedSlip && completedSlipServiceId;
 
-          if (serverMatchesActive || localMatchesActive || localPassWhileClosed) {
+          if (serverMatchesActive || localMatchesActive) {
             let localSlipName = '';
             let localSlipService = '';
             let localSlipTime = '';
