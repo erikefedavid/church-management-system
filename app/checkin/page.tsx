@@ -51,6 +51,7 @@ export default function MemberCheckInPortal() {
   const [sundayLabel, setSundayLabel] = useState<string | null>(null);
   const [isLiveNow, setIsLiveNow] = useState<boolean>(false);
   const [isReady, setIsReady] = useState(false);
+  const [hasExistingPassHint, setHasExistingPassHint] = useState(false);
 
   // Geolocation state (strict real GPS enforced)
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number; accuracy?: number } | null>(null);
@@ -245,7 +246,11 @@ export default function MemberCheckInPortal() {
             if (parsed?.date === getNigerianDateString() && parsed?.serviceId) {
               hasTodayCompletedSlip = true;
               completedSlipServiceId = parsed.serviceId;
+              queueMicrotask(() => setHasExistingPassHint(true));
             }
+          }
+          if (!hasTodayCompletedSlip && getDeviceAttendanceLock()) {
+            queueMicrotask(() => setHasExistingPassHint(true));
           }
           const storedMember = localStorage.getItem('rccg_saved_member');
           if (storedMember) {
@@ -344,6 +349,7 @@ export default function MemberCheckInPortal() {
           }
 
           // Re-evaluate if GPS already finished before DB returned
+          setHasExistingPassHint(false);
           if (userLocationRef.current) {
             evaluateGeofence(userLocationRef.current, res.church);
           } else if (hasTodayCompletedSlip) {
@@ -741,12 +747,16 @@ export default function MemberCheckInPortal() {
 
             <div className="space-y-1.5">
               <h2 className="text-lg font-extrabold text-slate-900">
-                {!isReady
+                {hasExistingPassHint && !geoChecking
+                  ? 'Opening your attendance pass...'
+                  : !isReady
                   ? 'Checking service schedule...'
                   : 'Hold on, verifying your location...'}
               </h2>
               <p className="text-xs font-medium text-slate-600 leading-relaxed">
-                Confirming you are inside the 150m sanctuary boundary before opening check-in.
+                {hasExistingPassHint && !geoChecking
+                  ? 'Your browser already recorded your check-in for this service.'
+                  : 'Confirming you are inside the 150m sanctuary boundary before opening check-in.'}
               </p>
             </div>
           </motion.div>
